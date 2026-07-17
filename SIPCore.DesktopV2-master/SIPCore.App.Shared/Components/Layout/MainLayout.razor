@@ -1,0 +1,205 @@
+@inherits LayoutComponentBase
+
+@inject AppState State
+@inject ISipPhoneService SipPhone
+@inject NavigationManager Navigation
+
+@implements IDisposable
+
+@if (!State.IsAuthenticated)
+{
+    <main class="auth-content">
+        @Body
+    </main>
+}
+else
+{
+    <div class="app-shell">
+        <aside class="side-nav">
+            <div class="brand">
+                <img src="_content/SIPCore.App.Shared/images/sipcore-logo.jpg"
+                     alt="SIPCore"
+                     class="brand-logo" />
+
+                <span>Desktop &amp; Web</span>
+            </div>
+
+            <nav class="primary-nav"
+                 aria-label="Main navigation">
+
+                <NavLink href="/"
+                         Match="NavLinkMatch.All">
+                    Dashboard
+                </NavLink>
+
+                <NavLink href="/calls">
+                    Calls
+                </NavLink>
+
+                <NavLink href="/messages">
+                    Messaging
+                </NavLink>
+
+                <NavLink href="/contacts">
+                    Contacts &amp; Federation
+                </NavLink>
+
+                <NavLink href="/workdesk">
+                    WorkDesk
+                </NavLink>
+
+                <NavLink href="/meetings">
+                    Meetings
+                </NavLink>
+
+                <NavLink href="/email">
+                    Business Email
+                </NavLink>
+
+                <NavLink href="/ai">
+                    AI Reports
+                </NavLink>
+
+                <NavLink href="/admin">
+                    Settings
+                </NavLink>
+            </nav>
+
+            <div class="nav-spacer"></div>
+
+            <div class="engine-card @(SipPhone.IsSimulation ? "simulation" : "native")">
+                <strong>
+                    @(SipPhone.IsSimulation
+                        ? "Simulation Mode"
+                        : "Native Telephony")
+                </strong>
+
+                <span>@SipPhone.EngineName</span>
+            </div>
+        </aside>
+
+        <main class="content">
+            <header class="topbar">
+                <div class="topbar-identity">
+                    <strong>
+                        @(string.IsNullOrWhiteSpace(
+                            State.Session.CompanyName)
+                            ? "SIPCore"
+                            : State.Session.CompanyName)
+                    </strong>
+
+                    <span>@DisplayIdentity</span>
+                </div>
+
+                <div class="topbar-actions">
+                    <span class="registration-dot @RegistrationCss"></span>
+
+                    <span class="pill">
+                        @SipPhone.RegistrationState
+                    </span>
+
+                    <button type="button"
+                            class="logout-button"
+                            disabled="@isLoggingOut"
+                            @onclick="LogoutAsync">
+                        @(isLoggingOut
+                            ? "Signing out…"
+                            : "Sign out")
+                    </button>
+                </div>
+            </header>
+
+            @Body
+        </main>
+    </div>
+}
+
+@code {
+    private bool isLoggingOut;
+    private bool disposed;
+
+    private string RegistrationCss =>
+        SipPhone.RegistrationState
+            .ToString()
+            .ToLowerInvariant();
+
+    private string DisplayIdentity
+    {
+        get
+        {
+            var extension =
+                string.IsNullOrWhiteSpace(
+                    State.Session.Extension)
+                    ? "Unknown"
+                    : State.Session.Extension;
+
+            var displayName =
+                string.IsNullOrWhiteSpace(
+                    State.Session.DisplayName)
+                    ? $"Extension {extension}"
+                    : State.Session.DisplayName;
+
+            return $"{displayName} • Ext. {extension}";
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        State.OnChange += OnApplicationStateChanged;
+        SipPhone.StateChanged += OnPhoneStateChanged;
+    }
+
+    private void OnApplicationStateChanged()
+    {
+        if (!disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnPhoneStateChanged(
+        object? sender,
+        EventArgs eventArgs)
+    {
+        if (!disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task LogoutAsync()
+    {
+        if (isLoggingOut)
+        {
+            return;
+        }
+
+        isLoggingOut = true;
+
+        try
+        {
+            await SipPhone.UnregisterAsync();
+        }
+        catch
+        {
+            // Local logout still completes.
+        }
+        finally
+        {
+            State.Logout();
+            isLoggingOut = false;
+
+            Navigation.NavigateTo(
+                "/login",
+                replace: true);
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+
+        State.OnChange -= OnApplicationStateChanged;
+        SipPhone.StateChanged -= OnPhoneStateChanged;
+    }
+}

@@ -1,0 +1,1090 @@
+@page "/admin"
+
+@using SIPCore.App.Shared.Models
+@using SIPCore.App.Shared.Telephony
+
+@inject SipCoreApiClient Api
+@inject AppState State
+@inject ISipPhoneService SipPhone
+@inject NavigationManager Navigation
+
+<PageTitle>Settings | SIPCore</PageTitle>
+
+<div class="st-page">
+    <header class="st-toolbar">
+        <div>
+            <p class="eyebrow">SIPCore Settings</p>
+            <h1>Account, security and extension preferences</h1>
+            <p>
+                Manage your password, outbound PSTN identity, presence and
+                communication preferences for this device.
+            </p>
+        </div>
+
+        <div class="st-toolbar-actions">
+            <span class="st-registration">
+                <i class="@RegistrationCss"></i>
+
+                <span>
+                    <small>Telephony</small>
+                    <strong>@SipPhone.RegistrationState</strong>
+                </span>
+            </span>
+
+            <button type="button"
+                    disabled="@presenceBusy"
+                    @onclick="RefreshPresenceAsync">
+                @(presenceBusy
+                    ? "Refreshing…"
+                    : "↻ Refresh presence")
+            </button>
+        </div>
+    </header>
+
+    @if (!string.IsNullOrWhiteSpace(error))
+    {
+        <div class="st-alert error" role="alert">
+            <strong>Settings error</strong>
+            <span>@error</span>
+            <button type="button" @onclick="ClearMessages">×</button>
+        </div>
+    }
+    else if (!string.IsNullOrWhiteSpace(notice))
+    {
+        <div class="st-alert success" role="status">
+            <strong>Settings updated</strong>
+            <span>@notice</span>
+            <button type="button" @onclick="ClearMessages">×</button>
+        </div>
+    }
+
+    <section class="st-profile-banner">
+        <div class="st-profile-avatar">
+            @Initials(DisplayName)
+        </div>
+
+        <div class="st-profile-identity">
+            <p class="eyebrow">Signed-in extension</p>
+            <h2>@DisplayName</h2>
+
+            <div>
+                <span>Extension @Extension</span>
+                <span>@CompanyName</span>
+                <span>@DomainName</span>
+            </div>
+        </div>
+
+        <div class="st-profile-status">
+            <span class="st-status-pill @RegistrationCss">
+                @SipPhone.RegistrationState
+            </span>
+
+            <small>@SipPhone.EngineName</small>
+        </div>
+    </section>
+
+    <div class="st-settings-layout">
+        <aside class="st-settings-nav">
+            <button type="button"
+                    class="@(activeSection == SettingsSection.Account ? "active" : "")"
+                    @onclick="() => activeSection = SettingsSection.Account">
+                <span>◎</span>
+
+                <span>
+                    <strong>Account</strong>
+                    <small>Identity and organisation</small>
+                </span>
+            </button>
+
+            <button type="button"
+                    class="@(activeSection == SettingsSection.Security ? "active" : "")"
+                    @onclick="() => activeSection = SettingsSection.Security">
+                <span>🔒</span>
+
+                <span>
+                    <strong>Password &amp; security</strong>
+                    <small>Protect extension access</small>
+                </span>
+            </button>
+
+            <button type="button"
+                    class="@(activeSection == SettingsSection.Presence ? "active" : "")"
+                    @onclick="() => activeSection = SettingsSection.Presence">
+                <span>●</span>
+
+                <span>
+                    <strong>Presence</strong>
+                    <small>Availability and registration</small>
+                </span>
+            </button>
+
+            <button type="button"
+                    class="@(activeSection == SettingsSection.Outbound ? "active" : "")"
+                    @onclick="OpenOutboundSection">
+                <span>↗</span>
+
+                <span>
+                    <strong>Outbound number</strong>
+                    <small>PSTN caller identity</small>
+                </span>
+            </button>
+
+            <button type="button"
+                    class="@(activeSection == SettingsSection.Calling ? "active" : "")"
+                    @onclick="() => activeSection = SettingsSection.Calling">
+                <span>☎</span>
+
+                <span>
+                    <strong>Calling</strong>
+                    <small>Phone engine and connection</small>
+                </span>
+            </button>
+
+            <button type="button"
+                    class="@(activeSection == SettingsSection.Features ? "active" : "")"
+                    @onclick="() => activeSection = SettingsSection.Features">
+                <span>✦</span>
+
+                <span>
+                    <strong>Features</strong>
+                    <small>Voicemail, recording and plans</small>
+                </span>
+            </button>
+        </aside>
+
+        <main class="st-settings-content">
+            @switch (activeSection)
+            {
+                case SettingsSection.Account:
+                    @AccountSection()
+                    break;
+
+                case SettingsSection.Security:
+                    @SecuritySection()
+                    break;
+
+                case SettingsSection.Presence:
+                    @PresenceSection()
+                    break;
+
+                case SettingsSection.Outbound:
+                    @OutboundSection()
+                    break;
+
+                case SettingsSection.Calling:
+                    @CallingSection()
+                    break;
+
+                case SettingsSection.Features:
+                    @FeaturesSection()
+                    break;
+            }
+        </main>
+    </div>
+</div>
+
+@code {
+    private SettingsSection activeSection =
+        SettingsSection.Account;
+
+    private string currentPassword = "";
+    private string newPassword = "";
+    private string confirmPassword = "";
+
+    private bool showCurrentPassword;
+    private bool showNewPassword;
+    private bool showConfirmPassword;
+
+    private bool passwordBusy;
+    private bool presenceBusy;
+    private bool outboundBusy;
+
+    private ExtensionDto? signedInExtension;
+    private string outboundNumber = "";
+
+    private string notice = "";
+    private string error = "";
+
+    private string Extension =>
+        string.IsNullOrWhiteSpace(State.Session.Extension)
+            ? "Not assigned"
+            : State.Session.Extension;
+
+    private string DisplayName =>
+        string.IsNullOrWhiteSpace(State.Session.DisplayName)
+            ? $"Extension {Extension}"
+            : State.Session.DisplayName;
+
+    private string CompanyName =>
+        string.IsNullOrWhiteSpace(State.Session.CompanyName)
+            ? "SIPCore organisation"
+            : State.Session.CompanyName;
+
+    private string OutboundNumber =>
+        string.IsNullOrWhiteSpace(outboundNumber)
+            ? "Not assigned"
+            : outboundNumber.Trim();
+
+    private bool HasOutboundNumber =>
+        !string.IsNullOrWhiteSpace(outboundNumber);
+
+    private string OutboundStatus =>
+        outboundBusy
+            ? "Checking"
+            : HasOutboundNumber
+                ? "Active"
+                : "Not assigned";
+
+    private string DomainName =>
+        string.IsNullOrWhiteSpace(State.Session.Domain)
+            ? "Domain not available"
+            : "sipcore.org";
+
+    private string RegistrationCss =>
+        SipPhone.RegistrationState
+            .ToString()
+            .ToLowerInvariant();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadExtensionProfileAsync(
+            showSuccessMessage: false);
+    }
+
+    private bool HasMinimumPasswordLength =>
+        newPassword.Length >= 8;
+
+    private bool HasUppercase =>
+        newPassword.Any(char.IsUpper);
+
+    private bool HasLowercase =>
+        newPassword.Any(char.IsLower);
+
+    private bool HasNumber =>
+        newPassword.Any(char.IsDigit);
+
+    private bool PasswordsMatch =>
+        !string.IsNullOrEmpty(newPassword) &&
+        string.Equals(
+            newPassword,
+            confirmPassword,
+            StringComparison.Ordinal);
+
+    private bool CanChangePassword =>
+        !passwordBusy &&
+        !string.IsNullOrWhiteSpace(currentPassword) &&
+        HasMinimumPasswordLength &&
+        HasUppercase &&
+        HasLowercase &&
+        HasNumber &&
+        PasswordsMatch;
+
+    private RenderFragment AccountSection() =>
+        @<section class="st-section-stack">
+            <article class="panel st-section-card">
+                <header class="st-section-heading">
+                    <div>
+                        <p class="eyebrow">Account profile</p>
+                        <h2>Your SIPCore identity</h2>
+                        <p>
+                            These details are resolved from the extension and company
+                            assigned to your current session.
+                        </p>
+                    </div>
+
+                    <span class="st-section-icon">◎</span>
+                </header>
+
+                <div class="st-info-grid">
+                    @InfoCard(
+                        "Display name",
+                        DisplayName,
+                        "Shown to colleagues and contacts")
+
+                    @InfoCard(
+                        "Extension",
+                        Extension,
+                        "Your internal SIPCore identity")
+
+                    @InfoCard(
+                        "Outbound PSTN number",
+                        OutboundNumber,
+                        HasOutboundNumber
+                            ? "Shown when you call external destinations"
+                            : "No outbound PSTN number is currently assigned")
+
+                    @InfoCard(
+                        "Organisation",
+                        CompanyName,
+                        "The company connected to this extension")
+
+                    @InfoCard(
+                        "SIP domain",
+                        DomainName,
+                        "The server used for phone registration")
+                </div>
+            </article>
+
+            <article class="panel st-account-help">
+                <span>i</span>
+
+                <div>
+                    <strong>Need to change account details?</strong>
+                    <p>
+                        Display name, extension assignment and company information
+                        are managed by your SIPCore administrator.
+                    </p>
+                </div>
+            </article>
+        </section>;
+
+    private RenderFragment SecuritySection() =>
+        @<section class="st-section-stack">
+            <article class="panel st-section-card">
+                <header class="st-section-heading">
+                    <div>
+                        <p class="eyebrow">Password &amp; security</p>
+                        <h2>Change extension password</h2>
+                        <p>
+                            Use a strong password that is not shared with another
+                            service or member of your team.
+                        </p>
+                    </div>
+
+                    <span class="st-section-icon">🔒</span>
+                </header>
+
+                <div class="st-password-layout">
+                    <div class="st-password-form">
+                        <label for="current-password">
+                            Current password
+                        </label>
+
+                        <div class="st-password-field">
+                            <input id="current-password"
+                                   type="@(showCurrentPassword ? "text" : "password")"
+                                   placeholder="Enter your current password"
+                                   autocomplete="current-password"
+                                   disabled="@passwordBusy"
+                                   @bind="currentPassword" />
+
+                            <button type="button"
+                                    title="@(showCurrentPassword ? "Hide password" : "Show password")"
+                                    @onclick="() => showCurrentPassword = !showCurrentPassword">
+                                @(showCurrentPassword ? "Hide" : "Show")
+                            </button>
+                        </div>
+
+                        <label for="new-password">
+                            New password
+                        </label>
+
+                        <div class="st-password-field">
+                            <input id="new-password"
+                                   type="@(showNewPassword ? "text" : "password")"
+                                   placeholder="Create a strong password"
+                                   autocomplete="new-password"
+                                   disabled="@passwordBusy"
+                                   @bind="newPassword"
+                                   @bind:event="oninput" />
+
+                            <button type="button"
+                                    title="@(showNewPassword ? "Hide password" : "Show password")"
+                                    @onclick="() => showNewPassword = !showNewPassword">
+                                @(showNewPassword ? "Hide" : "Show")
+                            </button>
+                        </div>
+
+                        <label for="confirm-password">
+                            Confirm new password
+                        </label>
+
+                        <div class="st-password-field">
+                            <input id="confirm-password"
+                                   type="@(showConfirmPassword ? "text" : "password")"
+                                   placeholder="Enter the new password again"
+                                   autocomplete="new-password"
+                                   disabled="@passwordBusy"
+                                   @bind="confirmPassword"
+                                   @bind:event="oninput"
+                                   @onkeydown="HandlePasswordKey" />
+
+                            <button type="button"
+                                    title="@(showConfirmPassword ? "Hide password" : "Show password")"
+                                    @onclick="() => showConfirmPassword = !showConfirmPassword">
+                                @(showConfirmPassword ? "Hide" : "Show")
+                            </button>
+                        </div>
+
+                        @if (!string.IsNullOrEmpty(confirmPassword) &&
+                             !PasswordsMatch)
+                        {
+                            <p class="st-field-error">
+                                The new passwords do not match.
+                            </p>
+                        }
+
+                        <button type="button"
+                                class="primary st-password-submit"
+                                disabled="@(!CanChangePassword)"
+                                @onclick="ChangePasswordAsync">
+                            @(passwordBusy
+                                ? "Updating password…"
+                                : "Update password")
+                        </button>
+                    </div>
+
+                    <aside class="st-password-rules">
+                        <h3>Password requirements</h3>
+
+                        @PasswordRule(
+                            HasMinimumPasswordLength,
+                            "At least 8 characters")
+
+                        @PasswordRule(
+                            HasUppercase,
+                            "At least one uppercase letter")
+
+                        @PasswordRule(
+                            HasLowercase,
+                            "At least one lowercase letter")
+
+                        @PasswordRule(
+                            HasNumber,
+                            "At least one number")
+
+                        @PasswordRule(
+                            PasswordsMatch,
+                            "Both new-password entries match")
+
+                        <div class="st-security-note">
+                            <strong>After changing your password</strong>
+                            <p>
+                                Other devices using the old SIP password may need
+                                to sign in again.
+                            </p>
+                        </div>
+                    </aside>
+                </div>
+            </article>
+        </section>;
+
+    private RenderFragment PresenceSection() =>
+        @<section class="st-section-stack">
+            <article class="panel st-section-card">
+                <header class="st-section-heading">
+                    <div>
+                        <p class="eyebrow">Presence</p>
+                        <h2>Availability and extension status</h2>
+                        <p>
+                            Presence lets colleagues see whether this extension is
+                            currently active in SIPCore.
+                        </p>
+                    </div>
+
+                    <span class="st-section-icon">●</span>
+                </header>
+
+                <div class="st-presence-card">
+                    <div class="st-presence-visual">
+                        <span class="st-profile-avatar small">
+                            @Initials(DisplayName)
+                        </span>
+
+                        <i class="@RegistrationCss"></i>
+                    </div>
+
+                    <div>
+                        <small>Current presence</small>
+                        <strong>@PresenceLabel</strong>
+                        <p>
+                            Extension @Extension is connected through
+                            @SipPhone.EngineName.
+                        </p>
+                    </div>
+
+                    <button type="button"
+                            class="primary"
+                            disabled="@presenceBusy"
+                            @onclick="RefreshPresenceAsync">
+                        @(presenceBusy
+                            ? "Updating…"
+                            : "Update presence now")
+                    </button>
+                </div>
+            </article>
+
+            <article class="panel st-presence-explainer">
+                <h3>What presence does</h3>
+
+                <div>
+                    @FeaturePoint(
+                        "●",
+                        "Shows availability",
+                        "Contacts can see that your extension is active.")
+
+                    @FeaturePoint(
+                        "↻",
+                        "Keeps your status current",
+                        "A refresh updates the middleware with your extension activity.")
+
+                    @FeaturePoint(
+                        "◎",
+                        "Supports collaboration",
+                        "Presence helps teams decide when to call or message.")
+                </div>
+            </article>
+        </section>;
+
+    private RenderFragment OutboundSection() =>
+        @<section class="st-section-stack">
+            <article class="panel st-section-card">
+                <header class="st-section-heading">
+                    <div>
+                        <p class="eyebrow">Outbound Number / PSTN</p>
+                        <h2>Your external caller identity</h2>
+                        <p>
+                            This number is assigned to your extension by SIPCore
+                            and is used when you call external PSTN destinations.
+                        </p>
+                    </div>
+
+                    <span class="st-section-icon">↗</span>
+                </header>
+
+                @if (outboundBusy)
+                {
+                    <div class="st-outbound-loading" role="status">
+                        <span class="st-inline-spinner"></span>
+
+                        <div>
+                            <strong>Loading outbound number…</strong>
+                            <p>
+                                Checking the current extension profile.
+                            </p>
+                        </div>
+                    </div>
+                }
+                else if (HasOutboundNumber)
+                {
+                    <div class="st-outbound-active">
+                        <div class="st-outbound-status-row">
+                            <span class="st-outbound-dot"></span>
+
+                            <span>
+                                <small>Status</small>
+                                <strong>Active</strong>
+                            </span>
+                        </div>
+
+                        <div class="st-outbound-number-card">
+                            <small>Assigned outbound number</small>
+                            <strong>@OutboundNumber</strong>
+                            <p>
+                                External recipients will see this business number
+                                when your extension places an authorised PSTN call.
+                            </p>
+                        </div>
+
+                        <div class="st-outbound-details">
+                            @InfoCard(
+                                "Extension",
+                                Extension,
+                                "The SIPCore extension using this number")
+
+                            @InfoCard(
+                                "Organisation",
+                                CompanyName,
+                                "The company responsible for this assignment")
+
+                            @InfoCard(
+                                "Caller identity",
+                                OutboundNumber,
+                                "The number presented on supported external calls")
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="st-outbound-empty">
+                        <span>☎</span>
+
+                        <div>
+                            <h3>No outbound PSTN number assigned</h3>
+                            <p>
+                                Your extension can still make internal SIPCore calls.
+                                An administrator must assign or activate an outbound
+                                number before external PSTN caller identity is available.
+                            </p>
+                        </div>
+                    </div>
+                }
+
+                <div class="st-calling-actions">
+                    <button type="button"
+                            class="primary"
+                            disabled="@outboundBusy"
+                            @onclick="RefreshOutboundNumberAsync">
+                        @(outboundBusy
+                            ? "Refreshing…"
+                            : "↻ Refresh outbound number")
+                    </button>
+
+                    <button type="button"
+                            @onclick='() => Navigation.NavigateTo("/calls")'>
+                        Open call workspace
+                    </button>
+                </div>
+            </article>
+
+            <article class="panel st-account-help">
+                <span>i</span>
+
+                <div>
+                    <strong>How this number is resolved</strong>
+                    <p>
+                        SIPCore reads the outbound number directly from the signed-in
+                        extension profile returned by the extensions API. No separate
+                        local number is stored by this page.
+                    </p>
+                </div>
+            </article>
+        </section>;
+
+    private RenderFragment CallingSection() =>
+        @<section class="st-section-stack">
+            <article class="panel st-section-card">
+                <header class="st-section-heading">
+                    <div>
+                        <p class="eyebrow">Calling</p>
+                        <h2>Phone engine and registration</h2>
+                        <p>
+                            Review the native telephony engine currently serving
+                            calls on this device.
+                        </p>
+                    </div>
+
+                    <span class="st-section-icon">☎</span>
+                </header>
+
+                <div class="st-calling-grid">
+                    @InfoCard(
+                        "Registration",
+                        SipPhone.RegistrationState.ToString(),
+                        "Current PBX connection status")
+
+                    @InfoCard(
+                        "Phone engine",
+                        SipPhone.EngineName,
+                        SipPhone.IsSimulation
+                            ? "Simulation engine"
+                            : "Native SIP telephony")
+
+                    @InfoCard(
+                        "Extension",
+                        Extension,
+                        "Number registered for calls")
+
+                    @InfoCard(
+                        "Outbound PSTN",
+                        OutboundNumber,
+                        HasOutboundNumber
+                            ? "Caller identity for external calls"
+                            : "No external caller identity assigned")
+
+                    @InfoCard(
+                        "Domain",
+                        DomainName,
+                        "PBX or SIP registration server")
+                </div>
+
+                <div class="st-calling-actions">
+                    <button type="button"
+                            @onclick='() => Navigation.NavigateTo("/calls")'>
+                        Open call workspace
+                    </button>
+
+                    <button type="button"
+                            @onclick="RefreshPresenceAsync">
+                        Refresh connection status
+                    </button>
+                </div>
+            </article>
+        </section>;
+
+    private RenderFragment FeaturesSection() =>
+        @<section class="st-section-stack">
+            <article class="panel st-section-card">
+                <header class="st-section-heading">
+                    <div>
+                        <p class="eyebrow">Communication features</p>
+                        <h2>Calling services and premium capabilities</h2>
+                        <p>
+                            These capabilities depend on the subscription and PBX
+                            configuration assigned by your administrator.
+                        </p>
+                    </div>
+
+                    <span class="st-section-icon">✦</span>
+                </header>
+
+                <div class="st-feature-grid">
+                    @FeatureCard(
+                        "☎",
+                        "Outbound PSTN number",
+                        HasOutboundNumber
+                            ? $"Assigned number: {OutboundNumber}"
+                            : "No outbound number is currently assigned.",
+                        HasOutboundNumber
+                            ? "Active"
+                            : "Administrator assignment required")
+
+                    @FeatureCard(
+                        "▣",
+                        "Voicemail",
+                        "Send unanswered calls to your SIPCore voicemail service.",
+                        "PBX configuration")
+
+                    @FeatureCard(
+                        "●",
+                        "Call recording",
+                        "Record approved incoming and outgoing calls where permitted.",
+                        "Premium feature")
+
+                    @FeatureCard(
+                        "✦",
+                        "Premium services",
+                        "Access advanced telephony and productivity capabilities.",
+                        "Subscription controlled")
+                </div>
+
+                <div class="st-feature-note">
+                    <strong>Administrative control</strong>
+                    <p>
+                        Outbound PSTN identity is loaded from your extension profile.
+                        Voicemail, recording and premium access remain controlled by
+                        your administrator and subscription configuration.
+                    </p>
+                </div>
+            </article>
+        </section>;
+
+    private RenderFragment InfoCard(
+        string label,
+        string value,
+        string description) =>
+        @<article class="st-info-card">
+            <small>@label</small>
+            <strong>@value</strong>
+            <p>@description</p>
+        </article>;
+
+    private RenderFragment PasswordRule(
+        bool valid,
+        string label) =>
+        @<div class="st-password-rule @(valid ? "valid" : "")">
+            <span>@(valid ? "✓" : "○")</span>
+            <strong>@label</strong>
+        </div>;
+
+    private RenderFragment FeaturePoint(
+        string icon,
+        string title,
+        string description) =>
+        @<article>
+            <span>@icon</span>
+
+            <div>
+                <strong>@title</strong>
+                <p>@description</p>
+            </div>
+        </article>;
+
+    private RenderFragment FeatureCard(
+        string icon,
+        string title,
+        string description,
+        string status) =>
+        @<article class="st-feature-card">
+            <span>@icon</span>
+            <h3>@title</h3>
+            <p>@description</p>
+            <small>@status</small>
+        </article>;
+
+    private string PresenceLabel =>
+        SipPhone.RegistrationState ==
+        SipRegistrationState.Registered
+            ? "Online and available"
+            : SipPhone.RegistrationState ==
+              SipRegistrationState.Registering
+                ? "Connecting"
+                : "Offline";
+
+    private async Task HandlePasswordKey(
+        KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter" &&
+            CanChangePassword)
+        {
+            await ChangePasswordAsync();
+        }
+    }
+
+    private async Task ChangePasswordAsync()
+    {
+        if (!CanChangePassword)
+        {
+            return;
+        }
+
+        passwordBusy = true;
+        ClearMessages();
+
+        try
+        {
+            var response =
+                await Api.ChangePasswordAsync(
+                    new ChangePasswordRequest
+                    {
+                        Extension = Extension,
+                        CurrentPassword = currentPassword,
+                        NewPassword = newPassword,
+                        ConfirmPassword = confirmPassword
+                    });
+
+            if (!response.Success)
+            {
+                throw new InvalidOperationException(
+                    string.IsNullOrWhiteSpace(response.Message)
+                        ? "The password could not be changed."
+                        : response.Message);
+            }
+
+            currentPassword = "";
+            newPassword = "";
+            confirmPassword = "";
+
+            showCurrentPassword = false;
+            showNewPassword = false;
+            showConfirmPassword = false;
+
+            notice =
+                string.IsNullOrWhiteSpace(response.Message)
+                    ? "Your extension password was changed successfully."
+                    : response.Message;
+        }
+        catch (Exception ex)
+        {
+            error = CleanError(ex.Message);
+        }
+        finally
+        {
+            passwordBusy = false;
+        }
+    }
+
+    private void OpenOutboundSection()
+    {
+        activeSection =
+            SettingsSection.Outbound;
+
+        if (signedInExtension is null)
+        {
+            _ = LoadExtensionProfileAsync(
+                showSuccessMessage: false);
+        }
+    }
+
+    private async Task RefreshOutboundNumberAsync()
+    {
+        await LoadExtensionProfileAsync(
+            showSuccessMessage: true);
+    }
+
+    private async Task LoadExtensionProfileAsync(
+        bool showSuccessMessage)
+    {
+        if (outboundBusy)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(
+            State.Session.Extension))
+        {
+            outboundNumber =
+                string.Empty;
+
+            signedInExtension =
+                null;
+
+            if (showSuccessMessage)
+            {
+                error =
+                    "The signed-in extension is not available.";
+            }
+
+            return;
+        }
+
+        outboundBusy =
+            true;
+
+        if (showSuccessMessage)
+        {
+            ClearMessages();
+        }
+
+        try
+        {
+            var extensions =
+                await Api.GetExtensionsAsync(
+                    State.Session.Extension);
+
+            signedInExtension =
+                extensions.FirstOrDefault(item =>
+                    string.Equals(
+                        item.Extension?.Trim(),
+                        State.Session.Extension.Trim(),
+                        StringComparison.OrdinalIgnoreCase))
+                ?? extensions.FirstOrDefault();
+
+            outboundNumber =
+                signedInExtension?.outboundNumber?
+                    .Trim()
+                ?? string.Empty;
+
+            /*
+             * Keep the session's company and identity details aligned
+             * with the latest ExtensionDto returned by the middleware.
+             */
+            if (signedInExtension is not null)
+            {
+                State.SetCompanyFromExtension(
+                    signedInExtension);
+            }
+
+            if (showSuccessMessage)
+            {
+                notice =
+                    HasOutboundNumber
+                        ? $"Outbound PSTN number {OutboundNumber} is active for extension {Extension}."
+                        : $"Extension {Extension} does not currently have an outbound PSTN number.";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (showSuccessMessage)
+            {
+                error =
+                    CleanError(ex.Message);
+            }
+        }
+        finally
+        {
+            outboundBusy =
+                false;
+        }
+    }
+
+    private async Task RefreshPresenceAsync()
+    {
+        if (presenceBusy)
+        {
+            return;
+        }
+
+        presenceBusy = true;
+        ClearMessages();
+
+        try
+        {
+            await Api.UpdatePresenceAsync(
+                new PresenceRequest
+                {
+                    Extension = Extension
+                });
+
+            notice =
+                $"Presence updated for extension {Extension}.";
+        }
+        catch (Exception ex)
+        {
+            error = CleanError(ex.Message);
+        }
+        finally
+        {
+            presenceBusy = false;
+        }
+    }
+
+    private void ClearMessages()
+    {
+        notice = "";
+        error = "";
+    }
+
+    private static string CleanError(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "The request could not be completed.";
+        }
+
+        var trimmed = value.Trim();
+
+        if (trimmed.StartsWith("{") &&
+            trimmed.Contains("\"message\""))
+        {
+            try
+            {
+                using var document =
+                    System.Text.Json.JsonDocument.Parse(trimmed);
+
+                if (document.RootElement.TryGetProperty(
+                        "message",
+                        out var message))
+                {
+                    return message.GetString()
+                           ?? trimmed;
+                }
+            }
+            catch
+            {
+                // Use the original server message.
+            }
+        }
+
+        return trimmed.Trim('"');
+    }
+
+    private static string Initials(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "SC";
+        }
+
+        var parts =
+            value.Split(
+                ' ',
+                StringSplitOptions.RemoveEmptyEntries |
+                StringSplitOptions.TrimEntries);
+
+        return string.Concat(
+            parts.Take(2)
+                 .Select(part =>
+                     char.ToUpperInvariant(part[0])));
+    }
+
+    private enum SettingsSection
+    {
+        Account,
+        Security,
+        Presence,
+        Outbound,
+        Calling,
+        Features
+    }
+}

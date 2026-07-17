@@ -1,0 +1,241 @@
+@using SIPCore.App.Shared.Models
+
+<article class="wd-comment"
+         style="@($"--depth:{Math.Min(Depth, 3)}")">
+    <span class="wd-avatar">
+        @WorkDeskRules.Initials(
+            WorkDeskRules.PersonName(
+                Comment.ExtensionNumber,
+                Contacts))
+    </span>
+
+    <div class="wd-comment-content">
+        <header>
+            <strong>
+                @WorkDeskRules.PersonName(
+                    Comment.ExtensionNumber,
+                    Contacts)
+            </strong>
+
+            <time>
+                @WorkDeskRules.DateTimeText(
+                    Comment.CreatedAt)
+            </time>
+        </header>
+
+        @{
+            var attachment =
+                ParseAttachment(
+                    Comment.Body);
+        }
+
+        @if (attachment is not null)
+        {
+            <button type="button"
+                    class="wd-discussion-attachment-card"
+                    title="Open @attachment.FileName"
+                    aria-label="Open attachment @attachment.FileName"
+                    @onclick="() => OnOpenAttachment.InvokeAsync(attachment.FileUrl)">
+
+                <span class="wd-discussion-attachment-icon"
+                      aria-hidden="true">
+                    @FileIcon(attachment)
+                </span>
+
+                <span class="wd-discussion-attachment-details">
+                    <strong>@attachment.FileName</strong>
+
+                    <small>
+                        @if (attachment.FileSize > 0)
+                        {
+                            <span>
+                                @WorkDeskRules.FileSizeText(
+                                    attachment.FileSize)
+                            </span>
+
+                            <span> • </span>
+                        }
+
+                        <span>Open attachment</span>
+                    </small>
+                </span>
+
+                <span class="wd-discussion-attachment-open"
+                      aria-hidden="true">
+                    ↗
+                </span>
+            </button>
+        }
+        else
+        {
+            <p>@Comment.Body</p>
+        }
+
+        <button type="button"
+                class="wd-comment-reply"
+                @onclick="() => OnReply.InvokeAsync(Comment)">
+            Reply
+        </button>
+    </div>
+</article>
+
+@if (Comment.Replies.Count > 0)
+{
+    @foreach (var reply in Comment.Replies
+        .OrderBy(item =>
+            WorkDeskRules.ParseDate(item.CreatedAt)))
+    {
+        <WorkDeskCommentNode Comment="reply"
+                             Contacts="Contacts"
+                             Depth="@(Depth + 1)"
+                             OnReply="OnReply"
+                             OnOpenAttachment="OnOpenAttachment" />
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public WorkTaskCommentDto Comment { get; set; } = new();
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ExtensionDto> Contacts { get; set; } = [];
+
+    [Parameter]
+    public int Depth { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkTaskCommentDto> OnReply { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnOpenAttachment { get; set; }
+
+    private static DiscussionAttachment? ParseAttachment(
+        string? body)
+    {
+        var value =
+            body?.Trim()
+            ?? string.Empty;
+
+        var isWorkDeskAttachment =
+            value.StartsWith(
+                "SIPCORE_WORKDESK_ATTACHMENT|",
+                StringComparison.OrdinalIgnoreCase);
+
+        var isGenericAttachment =
+            value.StartsWith(
+                "SIPCORE_MEDIA|attachment|",
+                StringComparison.OrdinalIgnoreCase);
+
+        if (!isWorkDeskAttachment &&
+            !isGenericAttachment)
+        {
+            return null;
+        }
+
+        var parts =
+            value.Split(
+                '|',
+                isWorkDeskAttachment
+                    ? 5
+                    : 5);
+
+        var urlIndex =
+            isWorkDeskAttachment
+                ? 1
+                : 2;
+
+        var nameIndex =
+            isWorkDeskAttachment
+                ? 2
+                : 3;
+
+        var typeIndex =
+            isWorkDeskAttachment
+                ? 3
+                : 4;
+
+        var sizeIndex =
+            isWorkDeskAttachment
+                ? 4
+                : -1;
+
+        if (parts.Length <= nameIndex ||
+            string.IsNullOrWhiteSpace(
+                parts[urlIndex]))
+        {
+            return null;
+        }
+
+        long fileSize =
+            0;
+
+        if (sizeIndex >= 0 &&
+            parts.Length > sizeIndex)
+        {
+            _ =
+                long.TryParse(
+                    parts[sizeIndex],
+                    out fileSize);
+        }
+
+        return new DiscussionAttachment
+        {
+            FileUrl =
+                parts[urlIndex].Trim(),
+
+            FileName =
+                string.IsNullOrWhiteSpace(
+                    parts[nameIndex])
+                    ? "Attachment"
+                    : parts[nameIndex].Trim(),
+
+            FileType =
+                parts.Length > typeIndex
+                    ? parts[typeIndex].Trim()
+                    : string.Empty,
+
+            FileSize =
+                Math.Max(
+                    0,
+                    fileSize)
+        };
+    }
+
+    private static string FileIcon(
+        DiscussionAttachment attachment)
+    {
+        var extension =
+            Path.GetExtension(
+                attachment.FileName)
+                .ToLowerInvariant();
+
+        if (attachment.FileType.StartsWith(
+                "image/",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return "🖼";
+        }
+
+        return extension switch
+        {
+            ".pdf" => "📕",
+            ".doc" or ".docx" => "📘",
+            ".xls" or ".xlsx" or ".csv" => "📊",
+            ".ppt" or ".pptx" => "📙",
+            ".zip" or ".rar" or ".7z" => "🗜",
+            ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" => "🖼",
+            _ => "📎"
+        };
+    }
+
+    private sealed class DiscussionAttachment
+    {
+        public string FileUrl { get; set; } = string.Empty;
+
+        public string FileName { get; set; } = "Attachment";
+
+        public string FileType { get; set; } = string.Empty;
+
+        public long FileSize { get; set; }
+    }
+}

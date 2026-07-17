@@ -1,0 +1,238 @@
+@using SIPCore.App.Shared.Models
+
+<section class="mt-summary-grid">
+    <article class="mt-summary-card">
+        <span class="mt-summary-icon">◉</span>
+        <div>
+            <small>Total meetings</small>
+            <strong>@Meetings.Count</strong>
+            <em>Accessible conference rooms</em>
+        </div>
+    </article>
+
+    <article class="mt-summary-card">
+        <span class="mt-summary-icon live">●</span>
+        <div>
+            <small>Live now</small>
+            <strong>@LiveCount</strong>
+            <em>Meetings currently active</em>
+        </div>
+    </article>
+
+    <article class="mt-summary-card">
+        <span class="mt-summary-icon">◷</span>
+        <div>
+            <small>Scheduled</small>
+            <strong>@ScheduledCount</strong>
+            <em>Upcoming conference rooms</em>
+        </div>
+    </article>
+
+    <article class="mt-summary-card">
+        <span class="mt-summary-icon">♛</span>
+        <div>
+            <small>Hosted by me</small>
+            <strong>@HostedCount</strong>
+            <em>Meetings you created</em>
+        </div>
+    </article>
+</section>
+
+<section class="panel mt-list-panel">
+    <header class="mt-list-header">
+        <div>
+            <p class="eyebrow">Meeting directory</p>
+            <h2>@Meetings.Count meeting(s)</h2>
+        </div>
+
+        <div class="mt-filter-tabs">
+            <button type="button"
+                    class="@(filter == "All" ? "active" : "")"
+                    @onclick='() => filter = "All"'>
+                All
+            </button>
+
+            <button type="button"
+                    class="@(filter == "Live" ? "active" : "")"
+                    @onclick='() => filter = "Live"'>
+                Live
+            </button>
+
+            <button type="button"
+                    class="@(filter == "Scheduled" ? "active" : "")"
+                    @onclick='() => filter = "Scheduled"'>
+                Scheduled
+            </button>
+
+            <button type="button"
+                    class="@(filter == "Hosted" ? "active" : "")"
+                    @onclick='() => filter = "Hosted"'>
+                Hosted by me
+            </button>
+
+            <button type="button"
+                    class="@(filter == "Past" ? "active" : "")"
+                    @onclick='() => filter = "Past"'>
+                Past
+            </button>
+        </div>
+    </header>
+
+    @if (FilteredMeetings.Count == 0)
+    {
+        <div class="mt-empty">
+            <span>◉</span>
+            <h3>No meetings found</h3>
+            <p>
+                Create a secure SIPCore conference room or choose a different filter.
+            </p>
+
+            <button type="button"
+                    class="primary"
+                    @onclick="OnCreate">
+                ＋ Create meeting
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="mt-card-grid">
+            @foreach (var meeting in FilteredMeetings)
+            {
+                <article class="mt-meeting-card"
+                         @key="meeting.MeetingId">
+                    <button type="button"
+                            class="mt-card-main"
+                            @onclick="() => OnOpen.InvokeAsync(meeting)">
+                        <header>
+                            <span class="mt-meeting-avatar">
+                                ◉
+                            </span>
+
+                            <span class="mt-card-title">
+                                <strong>
+                                    @MeetingRules.MeetingTitle(meeting)
+                                </strong>
+
+                                <small>
+                                    Conference @meeting.ConferenceNumber
+                                </small>
+                            </span>
+
+                            <span class="mt-status @MeetingRules.StatusCss(meeting.Status)">
+                                @MeetingRules.StatusText(meeting.Status)
+                            </span>
+                        </header>
+
+                        <p>
+                            @(string.IsNullOrWhiteSpace(meeting.Description)
+                                ? "Secure SIPCore voice conference."
+                                : meeting.Description)
+                        </p>
+
+                        <dl>
+                            <div>
+                                <dt>Host</dt>
+                                <dd>@meeting.CreatedByExtension</dd>
+                            </div>
+
+                            <div>
+                                <dt>Start</dt>
+                                <dd>
+                                    @MeetingRules.DateTimeText(
+                                        meeting.StartDateTime,
+                                        meeting.IsInstant
+                                            ? "Starts immediately"
+                                            : "Not scheduled")
+                                </dd>
+                            </div>
+
+                            <div>
+                                <dt>Type</dt>
+                                <dd>
+                                    @(meeting.IsInstant
+                                        ? "Instant"
+                                        : "Scheduled")
+                                    @(meeting.IsRecorded
+                                        ? " • Recorded"
+                                        : "")
+                                </dd>
+                            </div>
+                        </dl>
+                    </button>
+
+                    <footer>
+                        <button type="button"
+                                @onclick="() => OnOpen.InvokeAsync(meeting)">
+                            View details
+                        </button>
+
+                        <button type="button"
+                                class="primary"
+                                disabled="@MeetingRules.IsEnded(meeting)"
+                                @onclick="() => OnJoin.InvokeAsync(meeting.ConferenceNumber)">
+                            ☎ Join meeting
+                        </button>
+                    </footer>
+                </article>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private string filter = "All";
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<SipCoreMeetingDto> Meetings { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string CurrentExtension { get; set; } = "";
+
+    [Parameter]
+    public EventCallback OnCreate { get; set; }
+
+    [Parameter]
+    public EventCallback<SipCoreMeetingDto> OnOpen { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnJoin { get; set; }
+
+    private int LiveCount =>
+        Meetings.Count(MeetingRules.IsLive);
+
+    private int ScheduledCount =>
+        Meetings.Count(MeetingRules.IsScheduled);
+
+    private int HostedCount =>
+        Meetings.Count(meeting =>
+            MeetingRules.IsSame(
+                meeting.CreatedByExtension,
+                CurrentExtension));
+
+    private IReadOnlyList<SipCoreMeetingDto> FilteredMeetings =>
+        Meetings
+            .Where(MatchesFilter)
+            .ToList();
+
+    private bool MatchesFilter(
+        SipCoreMeetingDto meeting) =>
+        filter switch
+        {
+            "Live" =>
+                MeetingRules.IsLive(meeting),
+
+            "Scheduled" =>
+                MeetingRules.IsScheduled(meeting),
+
+            "Hosted" =>
+                MeetingRules.IsSame(
+                    meeting.CreatedByExtension,
+                    CurrentExtension),
+
+            "Past" =>
+                MeetingRules.IsEnded(meeting),
+
+            _ => true
+        };
+}

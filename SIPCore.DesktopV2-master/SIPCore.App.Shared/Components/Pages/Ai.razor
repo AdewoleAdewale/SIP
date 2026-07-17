@@ -1,0 +1,472 @@
+@page "/ai"
+
+@using Microsoft.JSInterop
+@using SIPCore.App.Shared.Components.AiReports
+@using SIPCore.App.Shared.Models
+
+@inject SipCoreApiClient Api
+@inject AppState State
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>AI WorkDesk Reports | SIPCore</PageTitle>
+
+<div class="air-page">
+    <header class="air-toolbar">
+        <div>
+            <p class="eyebrow">SIPCore AI Reports</p>
+            <h1>WorkDesk reporting for tasks you created</h1>
+            <p>
+                Review task performance, identify report-ready work and download
+                professionally generated AI PDF reports for completed or approved tasks.
+            </p>
+        </div>
+
+        <div class="air-toolbar-actions">
+            <label class="air-search">
+                <span>⌕</span>
+
+                <input type="search"
+                       placeholder="Search title, status or priority"
+                       @bind="search"
+                       @bind:event="oninput" />
+
+                @if (!string.IsNullOrWhiteSpace(search))
+                {
+                    <button type="button"
+                            title="Clear search"
+                            @onclick="ClearSearch">
+                        ×
+                    </button>
+                }
+            </label>
+
+            <button type="button"
+                    disabled="@loading"
+                    @onclick="LoadReportsAsync">
+                @(loading ? "Refreshing…" : "↻ Refresh")
+            </button>
+
+            <button type="button"
+                    class="primary"
+                    @onclick="OpenWorkDesk">
+                Open WorkDesk
+            </button>
+        </div>
+    </header>
+
+    @if (!string.IsNullOrWhiteSpace(error))
+    {
+        <div class="air-alert error" role="alert">
+            <strong>Report error</strong>
+            <span>@error</span>
+            <button type="button" @onclick="ClearMessages">×</button>
+        </div>
+    }
+    else if (!string.IsNullOrWhiteSpace(notice))
+    {
+        <div class="air-alert success" role="status">
+            <strong>AI Reports</strong>
+            <span>@notice</span>
+            <button type="button" @onclick="ClearMessages">×</button>
+        </div>
+    }
+
+    @if (loading && !ready)
+    {
+        <section class="panel air-loading">
+            <div class="air-spinner"></div>
+            <h2>Preparing your reports</h2>
+            <p>Loading WorkDesk tasks created by extension @Extension.</p>
+        </section>
+    }
+    else
+    {
+        <section class="air-summary-grid">
+            <article class="air-summary-card">
+                <span>▦</span>
+
+                <div>
+                    <small>Tasks created</small>
+                    <strong>@CreatorTasks.Count</strong>
+                    <em>WorkDesk tasks owned by you</em>
+                </div>
+            </article>
+
+            <article class="air-summary-card">
+                <span class="ready">✓</span>
+
+                <div>
+                    <small>Report ready</small>
+                    <strong>@ReportReadyCount</strong>
+                    <em>Available for PDF generation</em>
+                </div>
+            </article>
+
+            <article class="air-summary-card">
+                <span class="pending">◷</span>
+
+                <div>
+                    <small>Still in progress</small>
+                    <strong>@PendingCount</strong>
+                    <em>Not yet eligible for reports</em>
+                </div>
+            </article>
+
+            <article class="air-summary-card">
+                <span class="approval">◎</span>
+
+                <div>
+                    <small>Awaiting approval</small>
+                    <strong>@AwaitingApprovalCount</strong>
+                    <em>Requires your approval first</em>
+                </div>
+            </article>
+        </section>
+
+        <section class="panel air-report-panel">
+            <header class="air-report-header">
+                <div>
+                    <p class="eyebrow">Report library</p>
+                    <h2>@FilteredTasks.Count task report(s)</h2>
+                </div>
+
+                <div class="air-filter-tabs">
+                    <button type="button"
+                            class="@(filter == ReportFilter.All ? "active" : "")"
+                            @onclick="() => filter = ReportFilter.All">
+                        All
+                    </button>
+
+                    <button type="button"
+                            class="@(filter == ReportFilter.Ready ? "active" : "")"
+                            @onclick="() => filter = ReportFilter.Ready">
+                        Report ready
+                    </button>
+
+                    <button type="button"
+                            class="@(filter == ReportFilter.AwaitingApproval ? "active" : "")"
+                            @onclick="() => filter = ReportFilter.AwaitingApproval">
+                        Awaiting approval
+                    </button>
+
+                    <button type="button"
+                            class="@(filter == ReportFilter.InProgress ? "active" : "")"
+                            @onclick="() => filter = ReportFilter.InProgress">
+                        In progress
+                    </button>
+                </div>
+            </header>
+
+            <div class="air-report-explainer">
+                <span>✦</span>
+
+                <div>
+                    <strong>When is an AI report available?</strong>
+                    <p>
+                        A task without approval becomes report-ready when it is completed.
+                        A task requiring approval becomes report-ready only after approval.
+                    </p>
+                </div>
+            </div>
+
+            @if (FilteredTasks.Count == 0)
+            {
+                <div class="air-empty">
+                    <span>✦</span>
+                    <h3>No matching reports</h3>
+                    <p>
+                        Tasks you create in WorkDesk will appear here. Change the
+                        selected filter or create a new task.
+                    </p>
+
+                    <button type="button"
+                            class="primary"
+                            @onclick="OpenWorkDesk">
+                        Go to WorkDesk
+                    </button>
+                </div>
+            }
+            else
+            {
+                <div class="air-task-grid">
+                    @foreach (var task in FilteredTasks)
+                    {
+                        <AiReportTaskCard Task="task"
+                                          IsDownloading="@IsDownloading(task)"
+                                          OnOpen="OpenTask"
+                                          OnDownload="DownloadReportAsync" />
+                    }
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    private List<WorkTaskDto> tasks = [];
+
+    private bool loading;
+    private bool ready;
+
+    private string downloadingTaskId = "";
+    private string search = "";
+    private string notice = "";
+    private string error = "";
+
+    private ReportFilter filter = ReportFilter.All;
+
+    private int CompanyId => State.Session.CompanyId;
+    private string Extension => State.Session.Extension ?? "";
+
+    private IReadOnlyList<WorkTaskDto> CreatorTasks =>
+        tasks
+            .Where(task =>
+                AiReportRules.IsSame(
+                    task.CreatedByExtension,
+                    Extension))
+            .OrderBy(task =>
+                AiReportRules.IsReportReady(task)
+                    ? 0
+                    : 1)
+            .ThenByDescending(task =>
+                AiReportRules.ParseDate(task.UpdatedAt)
+                ?? AiReportRules.ParseDate(task.CreatedAt)
+                ?? DateTime.MinValue)
+            .ToList();
+
+    private IReadOnlyList<WorkTaskDto> FilteredTasks =>
+        CreatorTasks
+            .Where(MatchesFilter)
+            .Where(MatchesSearch)
+            .ToList();
+
+    private int ReportReadyCount =>
+        CreatorTasks.Count(
+            AiReportRules.IsReportReady);
+
+    private int PendingCount =>
+        CreatorTasks.Count(task =>
+            !AiReportRules.IsReportReady(task) &&
+            !AiReportRules.IsAwaitingApproval(task));
+
+    private int AwaitingApprovalCount =>
+        CreatorTasks.Count(
+            AiReportRules.IsAwaitingApproval);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        if (!State.IsAuthenticated)
+        {
+            Navigation.NavigateTo(
+                "/login",
+                replace: true);
+
+            return;
+        }
+
+        await LoadReportsAsync();
+    }
+
+    private async Task LoadReportsAsync()
+    {
+        if (loading)
+        {
+            return;
+        }
+
+        loading = true;
+        error = "";
+
+        try
+        {
+            tasks =
+                await Api.GetMyWorkTasksAsync(
+                    CompanyId,
+                    Extension);
+
+            ready = true;
+        }
+        catch (Exception ex)
+        {
+            error = CleanError(ex.Message);
+        }
+        finally
+        {
+            loading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task DownloadReportAsync(
+        WorkTaskDto task)
+    {
+        if (!AiReportRules.IsReportReady(task) ||
+            IsDownloading(task))
+        {
+            return;
+        }
+
+        downloadingTaskId = task.TaskId;
+        ClearMessages();
+
+        try
+        {
+            var effectiveCompanyId =
+                task.CompanyId > 0
+                    ? task.CompanyId
+                    : CompanyId;
+
+            var bytes =
+                await Api.DownloadSingleTaskReportPdfAsync(
+                    effectiveCompanyId,
+                    task.TaskId,
+                    Extension);
+
+            var fileName =
+                AiReportRules.SafeFileName(
+                    $"SIPCore AI Report - {task.Title}.pdf");
+
+            await JS.InvokeVoidAsync(
+                "sipcoreAiReports.downloadBase64",
+                fileName,
+                "application/pdf",
+                Convert.ToBase64String(bytes));
+
+            notice =
+                $"The AI report for “{task.Title}” was downloaded.";
+        }
+        catch (Exception ex)
+        {
+            error = CleanError(ex.Message);
+        }
+        finally
+        {
+            downloadingTaskId = "";
+        }
+    }
+
+    private void OpenTask(WorkTaskDto task)
+    {
+        Navigation.NavigateTo(
+            $"/workdesk?taskId={Uri.EscapeDataString(task.TaskId)}");
+    }
+
+    private void OpenWorkDesk()
+    {
+        Navigation.NavigateTo("/workdesk");
+    }
+
+    private bool IsDownloading(
+        WorkTaskDto task) =>
+        AiReportRules.IsSame(
+            downloadingTaskId,
+            task.TaskId);
+
+    private bool MatchesFilter(
+        WorkTaskDto task) =>
+        filter switch
+        {
+            ReportFilter.Ready =>
+                AiReportRules.IsReportReady(task),
+
+            ReportFilter.AwaitingApproval =>
+                AiReportRules.IsAwaitingApproval(task),
+
+            ReportFilter.InProgress =>
+                !AiReportRules.IsReportReady(task) &&
+                !AiReportRules.IsAwaitingApproval(task),
+
+            _ => true
+        };
+
+    private bool MatchesSearch(
+        WorkTaskDto task)
+    {
+        if (string.IsNullOrWhiteSpace(search))
+        {
+            return true;
+        }
+
+        var value = search.Trim();
+
+        return task.Title.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               (task.Description?.Contains(
+                    value,
+                    StringComparison.OrdinalIgnoreCase)
+                ?? false)
+               ||
+               task.Status.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               task.Priority.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               task.ApprovalStatus.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void ClearSearch()
+    {
+        search = "";
+    }
+
+    private void ClearMessages()
+    {
+        notice = "";
+        error = "";
+    }
+
+    private static string CleanError(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "The report request could not be completed.";
+        }
+
+        var trimmed = value.Trim();
+
+        if (trimmed.StartsWith("{") &&
+            trimmed.Contains("\"message\""))
+        {
+            try
+            {
+                using var document =
+                    System.Text.Json.JsonDocument.Parse(trimmed);
+
+                if (document.RootElement.TryGetProperty(
+                        "message",
+                        out var message))
+                {
+                    return message.GetString()
+                           ?? trimmed;
+                }
+            }
+            catch
+            {
+                // Keep the original middleware response.
+            }
+        }
+
+        return trimmed.Trim('"');
+    }
+
+    private enum ReportFilter
+    {
+        All,
+        Ready,
+        AwaitingApproval,
+        InProgress
+    }
+}

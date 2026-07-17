@@ -1,0 +1,391 @@
+@using SIPCore.App.Shared.Models
+
+<section class="wd-form-shell">
+    <header class="panel wd-form-header">
+        <button type="button"
+                class="wd-back"
+                @onclick="OnCancel">
+            ←
+        </button>
+
+        <div>
+            <p class="eyebrow">New task</p>
+            <h1>Create WorkDesk task</h1>
+            <p>
+                Define the work, assign a team, add watchers and build a checklist.
+            </p>
+        </div>
+    </header>
+
+    <div class="wd-form-grid">
+        <main>
+            <article class="panel wd-form-card">
+                <h2>Task details</h2>
+
+                <label>Template</label>
+                <select value="@templateId"
+                        @onchange="ApplyTemplate">
+                    <option value="">Start from scratch</option>
+
+                    @foreach (var template in Templates)
+                    {
+                        <option value="@template.TemplateId">
+                            @template.Name
+                        </option>
+                    }
+                </select>
+
+                <label>Title</label>
+                <input placeholder="What needs to be done?"
+                       @bind="title" />
+
+                <label>Description</label>
+                <textarea rows="6"
+                          placeholder="Describe the expected outcome and requirements."
+                          @bind="description"></textarea>
+
+                <div class="wd-form-two">
+                    <div>
+                        <label>Priority</label>
+                        <select @bind="priority">
+                            <option>High</option>
+                            <option>Normal</option>
+                            <option>Low</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label>Due date</label>
+                        <input type="date"
+                               @bind="dueDate" />
+                    </div>
+                </div>
+
+                <label class="wd-toggle-row">
+                    <input type="checkbox"
+                           @bind="requiresApproval" />
+
+                    <span>
+                        <strong>Requires approval</strong>
+                        <small>
+                            The task creator must approve before final completion.
+                        </small>
+                    </span>
+                </label>
+            </article>
+
+            <article class="panel wd-form-card">
+                <h2>Checklist</h2>
+
+                <div class="wd-checklist-builder">
+                    <input placeholder="Checklist item"
+                           @bind="checklistTitle" />
+
+                    <input placeholder="Optional description"
+                           @bind="checklistDescription" />
+
+                    <button type="button"
+                            @onclick="AddChecklistItem">
+                        ＋ Add
+                    </button>
+                </div>
+
+                @foreach (var item in checklist)
+                {
+                    <div class="wd-draft-check">
+                        <span>
+                            <strong>@item.Title</strong>
+                            <small>@item.Description</small>
+                        </span>
+
+                        <button type="button"
+                                @onclick="() => RemoveChecklistItem(item)">
+                            ×
+                        </button>
+                    </div>
+                }
+            </article>
+        </main>
+
+        <aside>
+            <article class="panel wd-form-card">
+                <h2>Assignees</h2>
+                <p>The first selected assignee becomes team lead.</p>
+
+                <div class="wd-selector-list">
+                    @foreach (var contact in Contacts)
+                    {
+                        <label>
+                            <input type="checkbox"
+                                   checked="@assignees.Contains(
+                                       contact.Extension,
+                                       StringComparer.OrdinalIgnoreCase)"
+                                   @onchange="args => ToggleAssignee(contact.Extension, args)" />
+
+                            <span>
+                                <strong>
+                                    @WorkDeskRules.ContactName(contact)
+                                </strong>
+
+                                <small>
+                                    @contact.Extension • @contact.CompanyName
+                                </small>
+                            </span>
+                        </label>
+                    }
+                </div>
+
+                <div class="wd-selected-summary">
+                    <small>Team lead</small>
+                    <strong>
+                        @(assignees.FirstOrDefault()
+                            ?? "No assignee selected")
+                    </strong>
+                </div>
+            </article>
+
+            <article class="panel wd-form-card">
+                <h2>Watchers</h2>
+                <p>Watchers cannot also be assignees.</p>
+
+                <div class="wd-selector-list">
+                    @foreach (var contact in AvailableWatchers)
+                    {
+                        <label>
+                            <input type="checkbox"
+                                   checked="@watchers.Contains(
+                                       contact.Extension,
+                                       StringComparer.OrdinalIgnoreCase)"
+                                   @onchange="args => ToggleWatcher(contact.Extension, args)" />
+
+                            <span>
+                                <strong>
+                                    @WorkDeskRules.ContactName(contact)
+                                </strong>
+
+                                <small>@contact.Extension</small>
+                            </span>
+                        </label>
+                    }
+                </div>
+            </article>
+
+            <button type="button"
+                    class="primary wd-save-button"
+                    disabled="@(!CanCreate)"
+                    @onclick="Submit">
+                @(IsSaving ? "Creating task…" : "Create task")
+            </button>
+        </aside>
+    </div>
+</section>
+
+@code {
+    private string title = "";
+    private string description = "";
+    private string priority = "Normal";
+    private DateTime? dueDate;
+    private string templateId = "";
+    private bool requiresApproval;
+
+    private string checklistTitle = "";
+    private string checklistDescription = "";
+
+    private List<string> assignees = [];
+    private List<string> watchers = [];
+
+    private List<CreateWorkTaskChecklistItemRequest> checklist = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<WorkTaskTemplateDto> Templates { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ExtensionDto> Contacts { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string CurrentExtension { get; set; } = "";
+
+    [Parameter]
+    public bool IsSaving { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    [Parameter]
+    public EventCallback<CreateWorkTaskRequest> OnCreate { get; set; }
+
+    private bool CanCreate =>
+        !IsSaving &&
+        !string.IsNullOrWhiteSpace(title) &&
+        assignees.Count > 0;
+
+    private IReadOnlyList<ExtensionDto> AvailableWatchers =>
+        Contacts
+            .Where(contact =>
+                !assignees.Contains(
+                    contact.Extension,
+                    StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+    protected override void OnInitialized()
+    {
+        if (!string.IsNullOrWhiteSpace(CurrentExtension))
+        {
+            assignees.Add(CurrentExtension);
+        }
+    }
+
+    private void ApplyTemplate(
+        ChangeEventArgs args)
+    {
+        templateId =
+            args.Value?.ToString()
+            ?? "";
+
+        var template =
+            Templates.FirstOrDefault(item =>
+                item.TemplateId == templateId);
+
+        if (template is null)
+        {
+            return;
+        }
+
+        title = template.Name;
+        description = template.Description;
+        priority = template.DefaultPriority;
+
+        dueDate =
+            DateTime.Today
+                .AddHours(template.DefaultDueInHours);
+    }
+
+    private void AddChecklistItem()
+    {
+        if (string.IsNullOrWhiteSpace(checklistTitle))
+        {
+            return;
+        }
+
+        checklist.Add(
+            new CreateWorkTaskChecklistItemRequest
+            {
+                Title = checklistTitle.Trim(),
+                Description =
+                    string.IsNullOrWhiteSpace(checklistDescription)
+                        ? null
+                        : checklistDescription.Trim()
+            });
+
+        checklistTitle = "";
+        checklistDescription = "";
+    }
+
+    private void RemoveChecklistItem(
+        CreateWorkTaskChecklistItemRequest item)
+    {
+        checklist.Remove(item);
+    }
+
+    private void ToggleAssignee(
+        string extension,
+        ChangeEventArgs args)
+    {
+        var selected =
+            args.Value is bool value &&
+            value;
+
+        if (selected)
+        {
+            if (!assignees.Contains(
+                    extension,
+                    StringComparer.OrdinalIgnoreCase))
+            {
+                assignees.Add(extension);
+            }
+
+            watchers.RemoveAll(item =>
+                WorkDeskRules.IsSame(
+                    item,
+                    extension));
+        }
+        else
+        {
+            assignees.RemoveAll(item =>
+                WorkDeskRules.IsSame(
+                    item,
+                    extension));
+        }
+    }
+
+    private void ToggleWatcher(
+        string extension,
+        ChangeEventArgs args)
+    {
+        var selected =
+            args.Value is bool value &&
+            value;
+
+        if (assignees.Contains(
+                extension,
+                StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (selected)
+        {
+            if (!watchers.Contains(
+                    extension,
+                    StringComparer.OrdinalIgnoreCase))
+            {
+                watchers.Add(extension);
+            }
+        }
+        else
+        {
+            watchers.RemoveAll(item =>
+                WorkDeskRules.IsSame(
+                    item,
+                    extension));
+        }
+    }
+
+    private Task Submit()
+    {
+        if (!CanCreate)
+        {
+            return Task.CompletedTask;
+        }
+
+        var request =
+            new CreateWorkTaskRequest
+            {
+                Title = title.Trim(),
+                Description = description.Trim(),
+                CreatedByExtension = CurrentExtension,
+                AssignedExtensions =
+                    assignees
+                        .Distinct(
+                            StringComparer.OrdinalIgnoreCase)
+                        .ToList(),
+                TeamLeadExtension = assignees.First(),
+                WatcherExtensions =
+                    watchers
+                        .Where(watcher =>
+                            !assignees.Contains(
+                                watcher,
+                                StringComparer.OrdinalIgnoreCase))
+                        .Distinct(
+                            StringComparer.OrdinalIgnoreCase)
+                        .ToList(),
+                Priority = priority,
+                DueDate =
+                    dueDate?.ToString("yyyy-MM-dd"),
+                RequiresApproval = requiresApproval,
+                ChecklistItems = checklist.ToList()
+            };
+
+        return OnCreate.InvokeAsync(request);
+    }
+}

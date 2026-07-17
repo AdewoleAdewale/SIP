@@ -1,0 +1,210 @@
+@using SIPCore.App.Shared.Models
+
+@if (Account is null)
+{
+    <section class="panel em-empty">
+        <span>✉</span>
+        <h3>No mailbox selected</h3>
+        <p>Select a connected account to open its mailbox.</p>
+    </section>
+}
+else
+{
+    <section class="panel em-mailbox">
+        <aside class="em-mail-sidebar">
+            <div class="em-account-switcher">
+                <label>Mailbox</label>
+
+                <select value="@Account.Id"
+                        @onchange="ChangeAccount">
+                    @foreach (var account in Accounts)
+                    {
+                        <option value="@account.Id">
+                            @account.EmailAddress
+                        </option>
+                    }
+                </select>
+            </div>
+
+            <nav class="em-folder-list">
+                @foreach (var folder in Folders)
+                {
+                    <button type="button"
+                            class="@(folder.Id == SelectedFolderId ? "active" : "")"
+                            @onclick="() => OnSelectFolder.InvokeAsync(folder.Id)">
+                        <span>@EmailRules.FolderIcon(folder)</span>
+                        <strong>@folder.Name</strong>
+
+                        @if (folder.UnreadCount > 0)
+                        {
+                            <em>@folder.UnreadCount</em>
+                        }
+                    </button>
+                }
+            </nav>
+
+            <div class="em-mailbox-status">
+                <span class="@(Account.IsConnected ? "connected" : "disconnected")"></span>
+                <div>
+                    <strong>
+                        @(Account.IsConnected
+                            ? "Mailbox connected"
+                            : "Mailbox disconnected")
+                    </strong>
+                    <small>@Account.EmailAddress</small>
+                </div>
+            </div>
+        </aside>
+
+        <main class="em-message-list-pane">
+            <header>
+                <div>
+                    <p class="eyebrow">@CurrentFolderName</p>
+                    <h2>@Messages.Count message(s)</h2>
+                </div>
+            </header>
+
+            @if (Messages.Count == 0)
+            {
+                <div class="em-empty">
+                    <span>✉</span>
+                    <h3>This folder is empty</h3>
+                    <p>No messages were returned for the selected folder.</p>
+                </div>
+            }
+            else
+            {
+                <div class="em-message-list">
+                    @foreach (var message in Messages)
+                    {
+                        <article class="em-message-row
+                                        @(!message.IsRead ? "unread" : "")
+                                        @(message.Id == SelectedMessageId ? "selected" : "")">
+                            <button type="button"
+                                    class="em-star-button @(message.IsStarred ? "starred" : "")"
+                                    title="@(message.IsStarred ? "Remove star" : "Star message")"
+                                    @onclick="() => OnToggleStar.InvokeAsync(message)">
+                                @(message.IsStarred ? "★" : "☆")
+                            </button>
+
+                            <button type="button"
+                                    class="em-message-main"
+                                    @onclick="() => OnOpenMessage.InvokeAsync(message)">
+                                <span class="em-sender-avatar">
+                                    @EmailRules.Initials(
+                                        EmailRules.MessageSender(message))
+                                </span>
+
+                                <span class="em-message-content">
+                                    <span class="em-message-topline">
+                                        <strong>
+                                            @EmailRules.MessageSender(message)
+                                        </strong>
+
+                                        <time>
+                                            @EmailRules.MessageDate(message)
+                                        </time>
+                                    </span>
+
+                                    <span class="em-message-subject">
+                                        @EmailRules.MessageSubject(message)
+                                    </span>
+
+                                    <span class="em-message-preview">
+                                        @EmailRules.MessagePreview(message)
+                                    </span>
+                                </span>
+
+                                @if (message.HasAttachments)
+                                {
+                                    <span class="em-paperclip"
+                                          title="@($"{message.AttachmentCount} attachment(s)")">
+                                        📎
+                                    </span>
+                                }
+                            </button>
+                        </article>
+                    }
+                </div>
+
+                @if (HasMore)
+                {
+                    <button type="button"
+                            class="em-load-more"
+                            disabled="@IsLoading"
+                            @onclick="OnLoadMore">
+                        @(IsLoading
+                            ? "Loading…"
+                            : $"Load more messages • Page {Page}")
+                    </button>
+                }
+            }
+        </main>
+
+        <aside class="em-preview-pane">
+            <div class="em-preview-placeholder">
+                <span>✉</span>
+                <h3>Select a message</h3>
+                <p>
+                    Open an email to read its full content, attachments and conversation thread.
+                </p>
+            </div>
+        </aside>
+    </section>
+}
+
+@code {
+    [Parameter]
+    public MailAccountDto? Account { get; set; }
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MailAccountDto> Accounts { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MailFolderDto> Folders { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MailMessageDto> Messages { get; set; } = [];
+
+    [Parameter]
+    public long? SelectedFolderId { get; set; }
+
+    [Parameter]
+    public long? SelectedMessageId { get; set; }
+
+    [Parameter]
+    public int Page { get; set; }
+
+    [Parameter]
+    public bool HasMore { get; set; }
+
+    [Parameter]
+    public bool IsLoading { get; set; }
+
+    [Parameter]
+    public EventCallback<long> OnSelectAccount { get; set; }
+
+    [Parameter]
+    public EventCallback<long> OnSelectFolder { get; set; }
+
+    [Parameter]
+    public EventCallback<MailMessageDto> OnOpenMessage { get; set; }
+
+    [Parameter]
+    public EventCallback<MailMessageDto> OnToggleStar { get; set; }
+
+    [Parameter]
+    public EventCallback OnLoadMore { get; set; }
+
+    private string CurrentFolderName =>
+        Folders.FirstOrDefault(folder => folder.Id == SelectedFolderId)?.Name
+        ?? "Mailbox";
+
+    private async Task ChangeAccount(ChangeEventArgs args)
+    {
+        if (long.TryParse(args.Value?.ToString(), out var accountId))
+        {
+            await OnSelectAccount.InvokeAsync(accountId);
+        }
+    }
+}

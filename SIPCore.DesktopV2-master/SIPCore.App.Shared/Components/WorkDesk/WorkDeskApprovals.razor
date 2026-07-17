@@ -1,0 +1,139 @@
+@using SIPCore.App.Shared.Models
+
+<section class="wd-metrics three">
+    <article class="wd-metric-card">
+        <span>◷</span>
+        <div>
+            <small>Pending</small>
+            <strong>@Tasks.Count(CanApprove)</strong>
+            <em>Ready for your decision</em>
+        </div>
+    </article>
+
+    <article class="wd-metric-card">
+        <span>✓</span>
+        <div>
+            <small>Approved</small>
+            <strong>@Tasks.Count(task => WorkDeskRules.IsNormalized(task.ApprovalStatus, "Approved"))</strong>
+            <em>Approved tasks</em>
+        </div>
+    </article>
+
+    <article class="wd-metric-card">
+        <span>×</span>
+        <div>
+            <small>Rejected</small>
+            <strong>@Tasks.Count(task => WorkDeskRules.IsNormalized(task.ApprovalStatus, "Rejected"))</strong>
+            <em>Rejected tasks</em>
+        </div>
+    </article>
+</section>
+
+<section class="panel">
+    <div class="wd-section-heading">
+        <div>
+            <p class="eyebrow">Approval centre</p>
+            <h2>Tasks created by you</h2>
+        </div>
+    </div>
+
+    @if (Tasks.Count == 0)
+    {
+        <div class="wd-empty">
+            <span>✓</span>
+            <h3>No approval tasks</h3>
+            <p>Tasks requiring your approval will appear here.</p>
+        </div>
+    }
+    else
+    {
+        <div class="wd-approval-grid">
+            @foreach (var task in Tasks)
+            {
+                <article class="wd-approval-card">
+                    <header>
+                        <div>
+                            <strong>@task.Title</strong>
+                            <small>
+                                @WorkDeskRules.DateTimeText(task.CreatedAt)
+                            </small>
+                        </div>
+
+                        <span class="wd-chip @WorkDeskRules.ApprovalCss(task)">
+                            @WorkDeskRules.ApprovalLabel(task)
+                        </span>
+                    </header>
+
+                    <p>@WorkDeskRules.Preview(task)</p>
+
+                    <div class="wd-meta-row">
+                        <span>@task.Priority priority</span>
+                        <span>@task.Status</span>
+                        <span>@WorkDeskRules.DueDateText(task.DueDate)</span>
+                    </div>
+
+                    <footer>
+                        <button type="button"
+                                @onclick="() => OnOpenTask.InvokeAsync(task)">
+                            Open task
+                        </button>
+
+                        @if (CanApprove(task))
+                        {
+                            <button type="button"
+                                    class="danger"
+                                    disabled="@IsBusy(task)"
+                                    @onclick="() => Decide(task, false)">
+                                Reject
+                            </button>
+
+                            <button type="button"
+                                    class="primary"
+                                    disabled="@IsBusy(task)"
+                                    @onclick="() => Decide(task, true)">
+                                Approve
+                            </button>
+                        }
+                    </footer>
+                </article>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<WorkTaskDto> Tasks { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string CurrentExtension { get; set; } = "";
+
+    [Parameter]
+    public string BusyTaskId { get; set; } = "";
+
+    [Parameter]
+    public EventCallback<WorkTaskDto> OnOpenTask { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkDeskApprovalDecision> OnDecision { get; set; }
+
+    private bool CanApprove(
+        WorkTaskDto task) =>
+        WorkDeskRules.CanApprove(
+            task,
+            CurrentExtension);
+
+    private bool IsBusy(
+        WorkTaskDto task) =>
+        WorkDeskRules.IsSame(
+            task.TaskId,
+            BusyTaskId);
+
+    private Task Decide(
+        WorkTaskDto task,
+        bool approved) =>
+        OnDecision.InvokeAsync(
+            new WorkDeskApprovalDecision(
+                task,
+                approved));
+}

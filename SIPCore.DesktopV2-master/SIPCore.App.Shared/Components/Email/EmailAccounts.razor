@@ -1,0 +1,150 @@
+@using SIPCore.App.Shared.Models
+
+<section class="em-account-summary">
+    <article>
+        <span>✉</span>
+        <div>
+            <small>Connected accounts</small>
+            <strong>@Accounts.Count</strong>
+            <em>Corporate mailboxes</em>
+        </div>
+    </article>
+
+    <article>
+        <span>✓</span>
+        <div>
+            <small>Online</small>
+            <strong>@Accounts.Count(account => account.IsConnected)</strong>
+            <em>Ready to send and receive</em>
+        </div>
+    </article>
+
+    <article>
+        <span>★</span>
+        <div>
+            <small>Default account</small>
+            <strong>@DefaultAccountName</strong>
+            <em>Used for new email</em>
+        </div>
+    </article>
+</section>
+
+<section class="panel em-accounts-panel">
+    <header class="em-section-header">
+        <div>
+            <p class="eyebrow">Email accounts</p>
+            <h2>Connected corporate mailboxes</h2>
+        </div>
+
+        <button type="button"
+                class="primary"
+                @onclick="OnConnect">
+            ＋ Connect account
+        </button>
+    </header>
+
+    @if (Accounts.Count == 0)
+    {
+        <div class="em-empty">
+            <span>✉</span>
+            <h3>No email account connected</h3>
+            <p>
+                Connect an IMAP/SMTP mailbox to manage business email inside SIPCore.
+            </p>
+
+            <button type="button"
+                    class="primary"
+                    @onclick="OnConnect">
+                Connect your first account
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="em-account-grid">
+            @foreach (var account in Accounts)
+            {
+                <article class="em-account-card">
+                    <header>
+                        <span class="em-account-avatar">
+                            @EmailRules.Initials(
+                                EmailRules.AccountLabel(account))
+                        </span>
+
+                        <span>
+                            <strong>
+                                @EmailRules.AccountLabel(account)
+                            </strong>
+                            <small>@account.EmailAddress</small>
+                        </span>
+
+                        <span class="em-connection @(account.IsConnected ? "connected" : "disconnected")">
+                            @(account.IsConnected
+                                ? "Connected"
+                                : "Disconnected")
+                        </span>
+                    </header>
+
+                    <dl>
+                        <div>
+                            <dt>Provider</dt>
+                            <dd>@account.Provider</dd>
+                        </div>
+
+                        <div>
+                            <dt>Last sync</dt>
+                            <dd>
+                                @(string.IsNullOrWhiteSpace(account.LastSyncAt)
+                                    ? "Not synchronized"
+                                    : account.LastSyncAt)
+                            </dd>
+                        </div>
+
+                        <div>
+                            <dt>Default</dt>
+                            <dd>@(account.IsDefault ? "Yes" : "No")</dd>
+                        </div>
+                    </dl>
+
+                    <footer>
+                        <button type="button"
+                                disabled="@IsBusy"
+                                @onclick="() => OnSync.InvokeAsync(account.Id)">
+                            ↻ Sync
+                        </button>
+
+                        <button type="button"
+                                class="primary"
+                                @onclick="() => OnOpen.InvokeAsync(account.Id)">
+                            Open mailbox
+                        </button>
+                    </footer>
+                </article>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MailAccountDto> Accounts { get; set; } = [];
+
+    [Parameter]
+    public bool IsBusy { get; set; }
+
+    [Parameter]
+    public EventCallback<long> OnOpen { get; set; }
+
+    [Parameter]
+    public EventCallback<long> OnSync { get; set; }
+
+    [Parameter]
+    public EventCallback OnConnect { get; set; }
+
+    private string DefaultAccountName =>
+        Accounts.FirstOrDefault(account => account.IsDefault) is { } account
+            ? EmailRules.AccountLabel(account)
+            : Accounts.FirstOrDefault() is { } first
+                ? EmailRules.AccountLabel(first)
+                : "None";
+}

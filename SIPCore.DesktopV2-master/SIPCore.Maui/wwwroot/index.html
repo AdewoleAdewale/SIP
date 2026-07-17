@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+
+    <meta name="viewport"
+          content="width=device-width,
+                   initial-scale=1.0,
+                   maximum-scale=1.0,
+                   user-scalable=no" />
+
+    <title>SIPCore Desktop</title>
+
+    <base href="/" />
+
+    <link rel="icon"
+          type="image/png"
+          href="_content/SIPCore.App.Shared/images/sipcore-icon.png" />
+
+    <link rel="stylesheet"
+          href="_content/SIPCore.App.Shared/css/app.css" />
+</head>
+
+<body>
+    <div id="app">
+        <div class="route-loading">
+            <img src="_content/SIPCore.App.Shared/images/sipcore-icon.png"
+                 alt="SIPCore" />
+
+            <strong>Loading SIPCore...</strong>
+        </div>
+    </div>
+
+    <div id="blazor-error-ui">
+        An unexpected application error occurred.
+
+        <a href=""
+           class="reload">
+            Reload
+        </a>
+
+        <button type="button"
+                class="dismiss">
+            ×
+        </button>
+    </div>
+
+
+    <script src="_content/SIPCore.App.Shared/js/sipcore-workdesk.js"></script>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-email.js"></script>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-ai-reports.js"></script>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-messages.js"></script>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-media.js"></script>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-workdesk-discussion.js"></script>
+    <script src="_framework/blazor.webview.js"
+            autostart="false"></script>
+</body>
+
+</html>

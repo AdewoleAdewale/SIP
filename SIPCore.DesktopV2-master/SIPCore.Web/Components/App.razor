@@ -1,0 +1,53 @@
+@using Microsoft.AspNetCore.Components.Web
+@using SIPCore.App.Shared
+@using static Microsoft.AspNetCore.Components.Web.RenderMode
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0" />
+
+    <base href="/" />
+
+    <title>SIPCore Desktop &amp; Web</title>
+
+    <link rel="icon"
+          type="image/png"
+          href="_content/SIPCore.App.Shared/images/sipcore-icon.png" />
+
+    <link rel="stylesheet"
+          href="_content/SIPCore.App.Shared/css/app.css" />
+
+    <HeadOutlet @rendermode="InteractiveServer" />
+</head>
+
+<body>
+    <SIPCore.App.Shared.Routes @rendermode="InteractiveServer" />
+
+    <div id="blazor-error-ui">
+        An unexpected application error occurred.
+
+        <a href=""
+           class="reload">
+            Reload
+        </a>
+
+        <button type="button"
+                class="dismiss">
+            ×
+        </button>
+    </div>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-workdesk.js"></script>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-email.js"></script>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-ai-reports.js"></script>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-messages.js"></script>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-media.js"></script>
+    <script src="_content/SIPCore.App.Shared/js/sipcore-workdesk-discussion.js"></script>
+    <script src="_framework/blazor.web.js"></script>
+</body>
+
+</html>

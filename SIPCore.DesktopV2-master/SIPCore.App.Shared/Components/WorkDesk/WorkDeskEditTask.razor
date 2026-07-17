@@ -1,0 +1,148 @@
+@using SIPCore.App.Shared.Models
+
+@if (Task is null)
+{
+    <section class="panel wd-empty">
+        <span>✎</span>
+        <h3>No task selected</h3>
+        <p>Open a task before editing it.</p>
+    </section>
+}
+else
+{
+    <section class="wd-form-shell">
+        <header class="panel wd-form-header">
+            <button type="button"
+                    class="wd-back"
+                    @onclick="OnCancel">
+                ←
+            </button>
+
+            <div>
+                <p class="eyebrow">Edit task</p>
+                <h1>@Task.Title</h1>
+                <p>Only the task creator can update these details.</p>
+            </div>
+        </header>
+
+        <article class="panel wd-form-card wd-edit-card">
+            <label>Title</label>
+            <input @bind="title" />
+
+            <label>Description</label>
+            <textarea rows="8"
+                      @bind="description"></textarea>
+
+            <div class="wd-form-two">
+                <div>
+                    <label>Priority</label>
+                    <select @bind="priority">
+                        <option>High</option>
+                        <option>Normal</option>
+                        <option>Low</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label>Due date</label>
+                    <input type="date"
+                           @bind="dueDate" />
+                </div>
+            </div>
+
+            <label class="wd-toggle-row">
+                <input type="checkbox"
+                       @bind="requiresApproval" />
+
+                <span>
+                    <strong>Requires approval</strong>
+                    <small>
+                        Creator approval is required before completion.
+                    </small>
+                </span>
+            </label>
+
+            <div class="wd-form-actions">
+                <button type="button"
+                        @onclick="OnCancel">
+                    Cancel
+                </button>
+
+                <button type="button"
+                        class="primary"
+                        disabled="@(!CanSave)"
+                        @onclick="Save">
+                    @(IsSaving ? "Saving…" : "Save changes")
+                </button>
+            </div>
+        </article>
+    </section>
+}
+
+@code {
+    private string title = "";
+    private string description = "";
+    private string priority = "Normal";
+    private DateTime? dueDate;
+    private bool requiresApproval;
+
+    [Parameter]
+    public WorkTaskDto? Task { get; set; }
+
+    [Parameter, EditorRequired]
+    public string CurrentExtension { get; set; } = "";
+
+    [Parameter]
+    public bool IsSaving { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    [Parameter]
+    public EventCallback<UpdateWorkTaskRequest> OnSave { get; set; }
+
+    private bool CanSave =>
+        !IsSaving &&
+        Task is not null &&
+        !string.IsNullOrWhiteSpace(title);
+
+    protected override void OnParametersSet()
+    {
+        if (Task is null)
+        {
+            return;
+        }
+
+        title = Task.Title;
+        description = Task.Description ?? "";
+        priority =
+            string.IsNullOrWhiteSpace(Task.Priority)
+                ? "Normal"
+                : Task.Priority;
+
+        dueDate =
+            WorkDeskRules.ParseDate(Task.DueDate);
+
+        requiresApproval = Task.RequiresApproval;
+    }
+
+    private Task Save()
+    {
+        if (!CanSave)
+        {
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+
+        return OnSave.InvokeAsync(
+            new UpdateWorkTaskRequest
+            {
+                ActorExtension = CurrentExtension,
+                Title = title.Trim(),
+                Description = description.Trim(),
+                Priority = priority,
+                DueDate =
+                    dueDate?.ToString("yyyy-MM-dd"),
+                RequiresApproval = requiresApproval
+            });
+    }
+}

@@ -1,0 +1,569 @@
+@using Microsoft.AspNetCore.Components.Forms
+@using SIPCore.App.Shared.Models
+
+@if (Task is null)
+{
+    <section class="panel wd-empty">
+        <span>▦</span>
+        <h3>No task selected</h3>
+        <p>Return to the task list and choose a task.</p>
+    </section>
+}
+else
+{
+    <section class="wd-detail-shell">
+        <header class="panel wd-detail-header">
+            <div class="wd-detail-leading">
+                <button type="button"
+                        class="wd-back"
+                        @onclick="OnBack">
+                    ←
+                </button>
+
+                <div>
+                    <div class="wd-breadcrumb">
+                        WorkDesk / Task detail
+                    </div>
+
+                    <h1>@Task.Title</h1>
+
+                    <div class="wd-meta-row">
+                        <span class="wd-chip @WorkDeskRules.PriorityCss(Task.Priority)">
+                            @Task.Priority
+                        </span>
+
+                        <span class="wd-chip @WorkDeskRules.StatusCss(Task.Status)">
+                            @Task.Status
+                        </span>
+
+                        @if (Task.RequiresApproval)
+                        {
+                            <span class="wd-chip @WorkDeskRules.ApprovalCss(Task)">
+                                @WorkDeskRules.ApprovalLabel(Task)
+                            </span>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <div class="wd-detail-actions">
+                @if (WorkDeskRules.IsCreator(Task, CurrentExtension))
+                {
+                    <button type="button" @onclick="OnEdit">
+                        ✎ Edit
+                    </button>
+                }
+
+                <button type="button" @onclick="OnDiscussion">
+                    💬 Discussion
+                </button>
+
+                <button type="button"
+                        disabled="@IsDownloading"
+                        @onclick="OnDownloadReport">
+                    @(IsDownloading ? "Preparing…" : "⇩ Report")
+                </button>
+            </div>
+        </header>
+
+        @if (IsLoading || Detail is null)
+        {
+            <section class="panel wd-loading">
+                <div class="wd-spinner"></div>
+                <h2>Loading task detail</h2>
+            </section>
+        }
+        else
+        {
+            <section class="wd-detail-grid">
+                <main class="wd-detail-main">
+                    <article class="panel">
+                        <div class="wd-section-heading">
+                            <div>
+                                <p class="eyebrow">Description</p>
+                                <h2>Task brief</h2>
+                            </div>
+                        </div>
+
+                        <p class="wd-description-text">
+                            @(string.IsNullOrWhiteSpace(Task.Description)
+                                ? "No description provided."
+                                : Task.Description)
+                        </p>
+                    </article>
+
+                    <article class="panel">
+                        <div class="wd-section-heading">
+                            <div>
+                                <p class="eyebrow">Workflow</p>
+                                <h2>Task actions</h2>
+                            </div>
+                        </div>
+
+                        @if (string.IsNullOrWhiteSpace(Task.DueDate) &&
+                             !WorkDeskRules.IsClosed(Task))
+                        {
+                            <p class="wd-inline-warning">
+                                Start, hold and completion are disabled until a due date is assigned.
+                            </p>
+                        }
+
+                        <div class="wd-workflow-buttons">
+                            <button type="button"
+                                    disabled="@(!WorkDeskRules.CanUseWorkflow(Task) || IsBusy)"
+                                    @onclick='() => ChangeStatus("In Progress")'>
+                                ▶ Start
+                            </button>
+
+                            <button type="button"
+                                    disabled="@(!WorkDeskRules.CanUseWorkflow(Task) || IsBusy)"
+                                    @onclick='() => ChangeStatus("On Hold")'>
+                                Ⅱ Hold
+                            </button>
+
+                            <button type="button"
+                                    class="primary"
+                                    disabled="@(!WorkDeskRules.CanComplete(Task, CurrentExtension) || IsBusy)"
+                                    @onclick='() => ChangeStatus("Completed")'>
+                                ✓ Done
+                            </button>
+                        </div>
+                    </article>
+
+                    <article class="panel">
+                        <div class="wd-section-heading">
+                            <div>
+                                <p class="eyebrow">Checklist</p>
+                                <h2>@CompletedChecklistCount of @Detail.Checklist.Count completed</h2>
+                            </div>
+                        </div>
+
+                        @if (Detail.Checklist.Count == 0)
+                        {
+                            <div class="wd-empty compact">
+                                <span>☑</span>
+                                <h3>No checklist</h3>
+                                <p>This task does not contain checklist items.</p>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="wd-checklist">
+                                @foreach (var item in Detail.Checklist.OrderBy(item => item.SortOrder))
+                                {
+                                    <label class="wd-check-row @(item.IsCompleted ? "done" : "")">
+                                        <input type="checkbox"
+                                               checked="@item.IsCompleted"
+                                               disabled="@WorkDeskRules.IsClosed(Task)"
+                                               @onchange="args => ChecklistChanged(item, args)" />
+
+                                        <span>
+                                            <strong>@item.Title</strong>
+
+                                            @if (!string.IsNullOrWhiteSpace(item.Description))
+                                            {
+                                                <small>@item.Description</small>
+                                            }
+
+                                            @if (!string.IsNullOrWhiteSpace(item.CompletedByExtension))
+                                            {
+                                                <small>
+                                                    Completed by
+                                                    @WorkDeskRules.PersonName(
+                                                        item.CompletedByExtension,
+                                                        Contacts)
+                                                </small>
+                                            }
+                                        </span>
+                                    </label>
+                                }
+                            </div>
+                        }
+                    </article>
+
+                    <article class="panel wd-attachments-card">
+                        <div class="wd-section-heading">
+                            <div>
+                                <p class="eyebrow">Attachments</p>
+                                <h2>@Detail.Attachments.Count file(s)</h2>
+                            </div>
+                        </div>
+
+                        @if (!WorkDeskRules.IsClosed(Task))
+                        {
+                            <div class="wd-upload-box">
+                                <InputFile OnChange="SelectFile"
+                                           accept=".jpg,.jpeg,.png,.pdf,.doc,.docx,.xls,.xlsx,.mp3,.wav,.aac,.m4a" />
+
+                                @if (selectedFile is not null)
+                                {
+                                    <div class="wd-selected-file">
+                                        <span>📎</span>
+
+                                        <span>
+                                            <strong>@selectedFile.Name</strong>
+                                            <small>
+                                                @WorkDeskRules.FileSizeText(
+                                                    selectedFile.Size)
+                                            </small>
+                                        </span>
+
+                                        <button type="button"
+                                                disabled="@IsUploading"
+                                                @onclick="ClearSelectedFile">
+                                            ×
+                                        </button>
+                                    </div>
+
+                                    <button type="button"
+                                            class="primary"
+                                            disabled="@IsUploading"
+                                            @onclick="UploadSelectedFile">
+                                        @(IsUploading
+                                            ? "Uploading…"
+                                            : "Upload attachment")
+                                    </button>
+                                }
+
+                                <small>
+                                    JPG, PNG, PDF, Word, Excel and audio files. Maximum 50 MB.
+                                </small>
+                            </div>
+                        }
+
+                        @if (Detail.Attachments.Count == 0)
+                        {
+                            <div class="wd-empty compact">
+                                <span>📎</span>
+                                <h3>No attachments</h3>
+                                <p>Upload a supporting document, image, spreadsheet or audio file.</p>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="wd-file-list">
+                                @foreach (var attachment in Detail.Attachments
+                                    .OrderByDescending(item =>
+                                        WorkDeskRules.ParseDate(item.UploadedAt)))
+                                {
+                                    <button type="button"
+                                            @onclick="() => OnOpenFile.InvokeAsync(attachment)">
+                                        <span>
+                                            @WorkDeskRules.FileIcon(
+                                                attachment.FileType)
+                                        </span>
+
+                                        <span>
+                                            <strong>@attachment.FileName</strong>
+                                            <small>
+                                                @WorkDeskRules.FileSizeText(attachment.FileSize)
+                                                •
+                                                @WorkDeskRules.PersonName(
+                                                    attachment.UploadedByExtension,
+                                                    Contacts)
+                                                •
+                                                @WorkDeskRules.DateTimeText(
+                                                    attachment.UploadedAt)
+                                            </small>
+                                        </span>
+
+                                        <i>↗</i>
+                                    </button>
+                                }
+                            </div>
+                        }
+                    </article>
+
+                    <article class="panel">
+                        <div class="wd-section-heading">
+                            <div>
+                                <p class="eyebrow">Timeline</p>
+                                <h2>Task activity</h2>
+                            </div>
+                        </div>
+
+                        <div class="wd-timeline">
+                            @foreach (var activity in Detail.Activities
+                                .OrderByDescending(item =>
+                                    WorkDeskRules.ParseDate(item.CreatedAt)))
+                            {
+                                <div>
+                                    <i></i>
+
+                                    <span>
+                                        <strong>
+                                            @(string.IsNullOrWhiteSpace(activity.ActivityText)
+                                                ? activity.ActivityType
+                                                : activity.ActivityText)
+                                        </strong>
+
+                                        <small>
+                                            @WorkDeskRules.PersonName(
+                                                activity.ActorExtension,
+                                                Contacts)
+                                            •
+                                            @WorkDeskRules.DateTimeText(activity.CreatedAt)
+                                        </small>
+                                    </span>
+                                </div>
+                            }
+                        </div>
+                    </article>
+                </main>
+
+                <aside class="wd-detail-side">
+                    <article class="panel wd-info-card">
+                        <h2>Task information</h2>
+
+                        <div class="wd-info-row">
+                            <span>Created by</span>
+                            <strong>
+                                @WorkDeskRules.PersonName(
+                                    Task.CreatedByExtension,
+                                    Contacts)
+                            </strong>
+                        </div>
+
+                        <div class="wd-info-row">
+                            <span>Team lead</span>
+                            <strong>
+                                @WorkDeskRules.PersonName(
+                                    Task.TeamLeadExtension,
+                                    Contacts)
+                            </strong>
+                        </div>
+
+                        <div class="wd-info-row">
+                            <span>Due date</span>
+                            <strong>
+                                @WorkDeskRules.DueDateText(Task.DueDate)
+                            </strong>
+                        </div>
+
+                        <div class="wd-info-row">
+                            <span>Created</span>
+                            <strong>
+                                @WorkDeskRules.DateTimeText(Task.CreatedAt)
+                            </strong>
+                        </div>
+
+                        <div class="wd-info-row">
+                            <span>Updated</span>
+                            <strong>
+                                @WorkDeskRules.DateTimeText(Task.UpdatedAt)
+                            </strong>
+                        </div>
+                    </article>
+
+                    <article class="panel wd-people-card">
+                        <h2>Assignees</h2>
+
+                        @if (Detail.Assignees.Count == 0)
+                        {
+                            <p class="wd-people-empty">
+                                No assignees.
+                            </p>
+                        }
+                        else
+                        {
+                            @foreach (var assignee in Detail.Assignees)
+                            {
+                                <WorkDeskPersonRow Extension="@assignee.ExtensionNumber"
+                                                   Status="@assignee.Status"
+                                                   Contacts="Contacts"
+                                                   OnCall="OnCall"
+                                                   OnMessage="OnMessage" />
+                            }
+                        }
+                    </article>
+
+                    <article class="panel wd-people-card">
+                        <h2>Watchers</h2>
+
+                        @{
+                            var activeWatchers =
+                                Detail.Watchers
+                                    .Where(watcher => watcher.IsActive)
+                                    .ToList();
+                        }
+
+                        @if (activeWatchers.Count == 0)
+                        {
+                            <p class="wd-people-empty">
+                                No watchers.
+                            </p>
+                        }
+                        else
+                        {
+                            @foreach (var watcher in activeWatchers)
+                            {
+                                <WorkDeskPersonRow Extension="@watcher.ExtensionNumber"
+                                                   Status="Watching"
+                                                   Contacts="Contacts"
+                                                   OnCall="OnCall"
+                                                   OnMessage="OnMessage" />
+                            }
+                        }
+                    </article>
+
+                    @if (WorkDeskRules.CanApprove(Task, CurrentExtension))
+                    {
+                        <article class="panel wd-approval-decision">
+                            <h2>Approval decision</h2>
+                            <p>This task is waiting for your decision.</p>
+
+                            <div>
+                                <button type="button"
+                                        class="danger"
+                                        @onclick="() => Decide(false)">
+                                    Reject
+                                </button>
+
+                                <button type="button"
+                                        class="primary"
+                                        @onclick="() => Decide(true)">
+                                    Approve
+                                </button>
+                            </div>
+                        </article>
+                    }
+                </aside>
+            </section>
+        }
+    </section>
+}
+
+@code {
+    private const long MaxAttachmentBytes =
+        50 * 1024 * 1024;
+
+    private IBrowserFile? selectedFile;
+
+    [Parameter]
+    public WorkTaskDto? Task { get; set; }
+
+    [Parameter]
+    public WorkTaskDetailResponse? Detail { get; set; }
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ExtensionDto> Contacts { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string CurrentExtension { get; set; } = "";
+
+    [Parameter]
+    public bool IsLoading { get; set; }
+
+    [Parameter]
+    public bool IsBusy { get; set; }
+
+    [Parameter]
+    public bool IsDownloading { get; set; }
+
+    [Parameter]
+    public bool IsUploading { get; set; }
+
+    [Parameter]
+    public EventCallback OnBack { get; set; }
+
+    [Parameter]
+    public EventCallback OnEdit { get; set; }
+
+    [Parameter]
+    public EventCallback OnDiscussion { get; set; }
+
+    [Parameter]
+    public EventCallback OnRefresh { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkDeskStatusChange> OnStatusChange { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkDeskApprovalDecision> OnApprovalDecision { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkDeskChecklistChange> OnChecklistChange { get; set; }
+
+    [Parameter]
+    public EventCallback<IBrowserFile> OnUpload { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkTaskAttachmentDto> OnOpenFile { get; set; }
+
+    [Parameter]
+    public EventCallback OnDownloadReport { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnCall { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnMessage { get; set; }
+
+    private int CompletedChecklistCount =>
+        Detail?.Checklist.Count(item => item.IsCompleted)
+        ?? 0;
+
+    private Task ChangeStatus(
+        string status) =>
+        OnStatusChange.InvokeAsync(
+            new WorkDeskStatusChange(status));
+
+    private Task Decide(
+        bool approved)
+    {
+        if (Task is null)
+        {
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+
+        return OnApprovalDecision.InvokeAsync(
+            new WorkDeskApprovalDecision(
+                Task,
+                approved));
+    }
+
+    private Task ChecklistChanged(
+        WorkTaskChecklistItemDto item,
+        ChangeEventArgs args)
+    {
+        var completed =
+            args.Value is bool value &&
+            value;
+
+        return OnChecklistChange.InvokeAsync(
+            new WorkDeskChecklistChange(
+                item,
+                completed));
+    }
+
+    private void SelectFile(
+        InputFileChangeEventArgs args)
+    {
+        selectedFile = args.File;
+
+        if (selectedFile.Size > MaxAttachmentBytes)
+        {
+            selectedFile = null;
+        }
+    }
+
+    private void ClearSelectedFile()
+    {
+        selectedFile = null;
+    }
+
+    private async Task UploadSelectedFile()
+    {
+        if (selectedFile is null)
+        {
+            return;
+        }
+
+        var file = selectedFile;
+
+        await OnUpload.InvokeAsync(file);
+
+        selectedFile = null;
+    }
+
+}

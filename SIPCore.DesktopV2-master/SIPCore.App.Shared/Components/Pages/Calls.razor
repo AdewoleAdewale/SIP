@@ -1,0 +1,1092 @@
+@page "/calls"
+
+@inject AppState State
+@inject SipCoreApiClient Api
+@inject ISipPhoneService SipPhone
+@inject CallHistoryService CallHistory
+
+@implements IAsyncDisposable
+
+
+<section class="page-title calls-title">
+    <div>
+        <p class="eyebrow">SIPCore Phone</p>
+
+        <h1>Calls</h1>
+
+        <p>
+            Make and manage business calls from your desktop.
+        </p>
+    </div>
+
+    <div class="call-status-summary">
+        <span class="registration-dot @RegistrationCss"></span>
+
+        <strong>@SipPhone.RegistrationState</strong>
+
+        <small>@SipPhone.EngineName</small>
+    </div>
+</section>
+
+@if (SipPhone.IsSimulation)
+{
+    <div class="mode-banner warning">
+        <strong>Simulation Mode</strong>
+
+        <span>
+            Controls are wired to ISipPhoneService,
+            but the current native DLL does not send
+            SIP traffic or audio.
+        </span>
+    </div>
+}
+
+<div class="phone-workspace">
+    <section class="panel recents-panel">
+        <div class="panel-heading">
+            <div>
+                <h2>Call history</h2>
+
+                <small>
+                    @FilteredCallHistory.Count call(s)
+                </small>
+            </div>
+
+            <button type="button"
+                    class="text-button danger"
+                    disabled="@(CallHistory.Items.Count == 0)"
+                    @onclick="ClearHistoryAsync">
+                Clear
+            </button>
+        </div>
+
+        <div class="history-filters">
+            <div class="search-box">
+                <input placeholder="Search calls or extensions"
+                       @bind="search"
+                       @bind:event="oninput" />
+            </div>
+
+            <select @bind="historyFilter">
+                <option value="All">All calls</option>
+                <option value="Incoming">Incoming</option>
+                <option value="Outgoing">Outgoing</option>
+                <option value="Missed">Missed</option>
+            </select>
+        </div>
+
+        @if (isLoadingHistory)
+        {
+            <div class="empty-call-history">
+                <p>Loading call history...</p>
+            </div>
+        }
+        else if (FilteredCallHistory.Count == 0)
+        {
+            <div class="empty-call-history">
+                <div class="phone-orb small">☎</div>
+
+                <h3>No calls found</h3>
+
+                <p>
+                    Completed, outgoing and missed calls
+                    will appear here.
+                </p>
+            </div>
+        }
+        else
+        {
+            <div class="call-history-list">
+                @foreach (var item in FilteredCallHistory)
+                {
+                    <article class="recent-call"
+                             @key="item.Id">
+
+                        <button type="button"
+                                class="recent-call-main"
+                                @onclick="() => SelectNumber(item.Number)">
+
+                            <span class="avatar">
+                                @Initial(DisplayHistoryName(item))
+                            </span>
+
+                            <span class="recent-call-details">
+                                <span class="recent-call-name">
+                                    @DisplayHistoryName(item)
+                                </span>
+
+                                <span class="recent-call-meta">
+                                    <span>Extension @HistoryExtension(item)</span>
+                                    <span class="meta-separator">•</span>
+                                    <span>@FormatHistoryTime(item.StartedAt)</span>
+                                </span>
+
+                                <span class="duration-label">
+                                    @FormatHistoryDuration(item)
+                                </span>
+                            </span>
+                        </button>
+
+                        <span class="call-direction @HistoryDirectionCss(item)"
+                              title="@HistoryDirectionText(item)">
+                            @HistoryDirectionIcon(item)
+                        </span>
+
+                        <div class="history-actions">
+                            <button type="button"
+                                    class="history-action call-again"
+                                    title="Call again"
+                                    aria-label="Call @item.Number again"
+                                    disabled="@(!CanStartNewCall)"
+                                    @onclick="() => CallHistoryItemAsync(item)">
+                                ☎
+                            </button>
+
+                            <button type="button"
+                                    class="history-action delete-history"
+                                    title="Delete call history"
+                                    aria-label="Delete call history for @item.Number"
+                                    @onclick="() => DeleteHistoryAsync(item.Id)">
+                                ×
+                            </button>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+
+    <section class="panel dialer-panel">
+        <div class="number-display">
+            <input aria-label="Number or extension"
+                   placeholder="Enter number or extension"
+                   @bind="number"
+                   @bind:event="oninput" />
+
+            <button type="button"
+                    title="Backspace"
+                    @onclick="Backspace">
+                ⌫
+            </button>
+        </div>
+
+        <div class="dialpad desktop-dialpad">
+            @foreach (var key in DialKeys)
+            {
+                <button type="button"
+                        @onclick="() => AppendDigit(key.Digit)">
+                    <strong>@key.Digit</strong>
+                    <small>@key.Letters</small>
+                </button>
+            }
+        </div>
+
+        <button type="button"
+                class="call-button"
+                disabled="@(!CanCall)"
+                @onclick="StartCallAsync">
+            ☎ Call
+        </button>
+
+        @if (!string.IsNullOrWhiteSpace(message))
+        {
+            <p class="status">@message</p>
+        }
+    </section>
+
+    <section class="panel active-call-panel">
+        @if (SipPhone.ActiveCall is null)
+        {
+            <div class="idle-call">
+                <div class="phone-orb">☎</div>
+
+                <h2>No active call</h2>
+
+                <p>
+                    Select a previous caller or enter a number
+                    to begin.
+                </p>
+
+                <dl>
+                    <dt>Extension</dt>
+
+                    <dd>
+                        @(string.IsNullOrWhiteSpace(
+                            State.Session.Extension)
+                            ? "Not signed in"
+                            : State.Session.Extension)
+                    </dd>
+
+                    <dt>Registration</dt>
+                    <dd>@SipPhone.RegistrationState</dd>
+
+                    <dt>Engine</dt>
+                    <dd>@SipPhone.EngineName</dd>
+                </dl>
+            </div>
+        }
+        else
+        {
+            var call = SipPhone.ActiveCall;
+
+            <div class="live-call">
+                <span class="call-state-badge">
+                    @call.State
+                </span>
+
+                <div class="large-avatar">
+                    @Initial(
+                        DisplayActiveCallName(
+                            call.DisplayName,
+                            call.RemoteExtension))
+                </div>
+
+                <h2>
+                    @DisplayActiveCallName(
+                        call.DisplayName,
+                        call.RemoteExtension)
+                </h2>
+
+                <p>
+                    @(call.IsIncoming ? "Incoming call" : "Outgoing call")
+                    <span aria-hidden="true"> • </span>
+                    Extension @CleanRemoteIdentity(call.RemoteExtension)
+                </p>
+
+                <strong class="duration">
+                    @(call.State is SipCallState.Connected or SipCallState.Held
+                        ? FormatDuration(call.StartedAt)
+                        : "00:00")
+                </strong>
+
+                <div class="call-controls">
+                    @if (call.IsIncoming &&
+                         call.State == SipCallState.Ringing)
+                    {
+                        <button type="button"
+                                class="answer"
+                                @onclick="AnswerAsync">
+                            Answer
+                        </button>
+                    }
+
+                    <button type="button"
+                            class="@(muted ? "active" : "")"
+                            @onclick="ToggleMuteAsync">
+                        @(muted ? "Unmute" : "Mute")
+                    </button>
+
+                    <button type="button"
+                            class="@(held ? "active" : "")"
+                            @onclick="ToggleHoldAsync">
+                        @(held ? "Resume" : "Hold")
+                    </button>
+
+                    <button type="button"
+                            class="hangup"
+                            @onclick="HangupAsync">
+                        Hang up
+                    </button>
+                </div>
+
+                <div class="dtmf-row">
+                    <input maxlength="16"
+                           placeholder="DTMF digits"
+                           @bind="dtmf" />
+
+                    <button type="button"
+                            @onclick="SendDtmfAsync">
+                        Send
+                    </button>
+                </div>
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private string number = string.Empty;
+    private string search = string.Empty;
+
+    private string? lastAutoDialNumber;
+    private bool initialPageLoadCompleted;
+
+    [Parameter]
+    [SupplyParameterFromQuery(Name = "number")]
+    public string? NumberFromQuery { get; set; }
+    private string message = string.Empty;
+    private string dtmf = string.Empty;
+    private string historyFilter = "All";
+
+    private List<ExtensionDto> contacts = [];
+
+    private bool muted;
+    private bool held;
+    private bool isLoadingHistory = true;
+
+    private PeriodicTimer? timer;
+    private CancellationTokenSource? timerStop;
+
+    private bool CanStartNewCall =>
+        SipPhone.RegistrationState ==
+            SipRegistrationState.Registered &&
+        SipPhone.ActiveCall is null;
+
+    private bool CanCall =>
+        CanStartNewCall &&
+        !string.IsNullOrWhiteSpace(number);
+
+    private string RegistrationCss =>
+        SipPhone.RegistrationState
+            .ToString()
+            .ToLowerInvariant();
+
+    private IReadOnlyList<CallHistoryItem>
+        FilteredCallHistory =>
+            CallHistory.Items
+                .Where(MatchesSearch)
+                .Where(MatchesFilter)
+                .ToList();
+
+    private static readonly
+        (string Digit, string Letters)[] DialKeys =
+    [
+        ("1", ""),
+        ("2", "ABC"),
+        ("3", "DEF"),
+        ("4", "GHI"),
+        ("5", "JKL"),
+        ("6", "MNO"),
+        ("7", "PQRS"),
+        ("8", "TUV"),
+        ("9", "WXYZ"),
+        ("*", ""),
+        ("0", "+"),
+        ("#", "")
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        SipPhone.StateChanged += OnPhoneStateChanged;
+        CallHistory.HistoryChanged += OnHistoryChanged;
+
+        timerStop = new CancellationTokenSource();
+
+        timer = new PeriodicTimer(
+            TimeSpan.FromSeconds(1));
+
+        _ = RefreshDurationAsync(
+            timerStop.Token);
+
+        try
+        {
+            var historyTask =
+                CallHistory.InitializeAsync();
+
+            var contactsTask =
+                LoadContactsAsync();
+
+            await Task.WhenAll(
+                historyTask,
+                contactsTask);
+
+            isLoadingHistory = false;
+            initialPageLoadCompleted = true;
+
+            await DialQueryNumberIfNeededAsync();
+        }
+        catch (Exception exception)
+        {
+            isLoadingHistory = false;
+            message = exception.Message;
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (initialPageLoadCompleted)
+        {
+            await DialQueryNumberIfNeededAsync();
+        }
+    }
+
+    private async Task DialQueryNumberIfNeededAsync()
+    {
+        var requestedNumber =
+            CleanRemoteIdentity(
+                NumberFromQuery);
+
+        if (string.IsNullOrWhiteSpace(
+                requestedNumber))
+        {
+            return;
+        }
+
+        number =
+            requestedNumber;
+
+        if (string.Equals(
+                lastAutoDialNumber,
+                requestedNumber,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        lastAutoDialNumber =
+            requestedNumber;
+
+        if (SipPhone.RegistrationState !=
+                SipRegistrationState.Registered ||
+            SipPhone.ActiveCall is not null)
+        {
+            message =
+                "The number is ready. Complete registration or end the current call, then press Call.";
+
+            return;
+        }
+
+        await StartCallAsync();
+    }
+
+    private bool MatchesSearch(
+        CallHistoryItem item)
+    {
+        if (string.IsNullOrWhiteSpace(search))
+        {
+            return true;
+        }
+
+        var value =
+            search.Trim();
+
+        return DisplayHistoryName(item).Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               HistoryExtension(item).Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               item.Number.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool MatchesFilter(
+        CallHistoryItem item)
+    {
+        return historyFilter switch
+        {
+            "Incoming" =>
+                item.IsIncoming &&
+                !item.IsMissed,
+
+            "Outgoing" =>
+                !item.IsIncoming,
+
+            "Missed" =>
+                item.IsMissed,
+
+            _ => true
+        };
+    }
+
+    private async Task RefreshDurationAsync(
+        CancellationToken token)
+    {
+        try
+        {
+            while (timer is not null &&
+                   await timer.WaitForNextTickAsync(token))
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void OnPhoneStateChanged(
+        object? sender,
+        EventArgs eventArgs)
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnHistoryChanged(
+        object? sender,
+        EventArgs eventArgs)
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void AppendDigit(string digit)
+    {
+        number += digit;
+    }
+
+    private void Backspace()
+    {
+        if (number.Length > 0)
+        {
+            number = number[..^1];
+        }
+    }
+
+    private void SelectNumber(string value)
+    {
+        number =
+            CleanRemoteIdentity(
+                value);
+    }
+
+    private async Task StartCallAsync()
+    {
+        var destination = number.Trim();
+
+        if (string.IsNullOrWhiteSpace(destination))
+        {
+            return;
+        }
+
+        try
+        {
+            message = "Calling...";
+
+            await SipPhone.CallAsync(destination);
+
+            message = string.Empty;
+        }
+        catch (Exception exception)
+        {
+            message = exception.Message;
+        }
+    }
+
+    private async Task CallHistoryItemAsync(
+        CallHistoryItem item)
+    {
+        number =
+            HistoryExtension(
+                item);
+
+        await StartCallAsync();
+    }
+
+    private async Task AnswerAsync()
+    {
+        try
+        {
+            await SipPhone.AnswerAsync();
+        }
+        catch (Exception exception)
+        {
+            message = exception.Message;
+        }
+    }
+
+    private async Task HangupAsync()
+    {
+        try
+        {
+            await SipPhone.HangupAsync();
+
+            muted = false;
+            held = false;
+        }
+        catch (Exception exception)
+        {
+            message = exception.Message;
+        }
+    }
+
+    private async Task ToggleMuteAsync()
+    {
+        var newMutedState = !muted;
+
+        try
+        {
+            await SipPhone.SetMuteAsync(
+                newMutedState);
+
+            muted = newMutedState;
+        }
+        catch (Exception exception)
+        {
+            message = exception.Message;
+        }
+    }
+
+    private async Task ToggleHoldAsync()
+    {
+        var newHeldState = !held;
+
+        try
+        {
+            await SipPhone.SetHoldAsync(
+                newHeldState);
+
+            held = newHeldState;
+        }
+        catch (Exception exception)
+        {
+            message = exception.Message;
+        }
+    }
+
+    private async Task SendDtmfAsync()
+    {
+        if (string.IsNullOrWhiteSpace(dtmf))
+        {
+            return;
+        }
+
+        try
+        {
+            await SipPhone.SendDtmfAsync(dtmf);
+
+            dtmf = string.Empty;
+        }
+        catch (Exception exception)
+        {
+            message = exception.Message;
+        }
+    }
+
+    private async Task DeleteHistoryAsync(
+        string historyId)
+    {
+        try
+        {
+            await CallHistory.DeleteAsync(historyId);
+        }
+        catch (Exception exception)
+        {
+            message = exception.Message;
+        }
+    }
+
+    private async Task ClearHistoryAsync()
+    {
+        try
+        {
+            await CallHistory.ClearAsync();
+        }
+        catch (Exception exception)
+        {
+            message = exception.Message;
+        }
+    }
+
+    private async Task LoadContactsAsync()
+    {
+        if (string.IsNullOrWhiteSpace(
+            State.Session.Extension))
+        {
+            contacts = [];
+            return;
+        }
+
+        try
+        {
+            contacts =
+                await Api.GetExtensionsAsync(
+                    State.Session.Extension);
+
+            contacts ??= [];
+        }
+        catch
+        {
+            /*
+             * Calling must remain available if the contact
+             * directory is temporarily unavailable.
+             */
+            contacts = [];
+        }
+    }
+
+    private string DisplayHistoryName(
+        CallHistoryItem item)
+    {
+        return BuildContactIdentity(
+            item.DisplayName,
+            item.Number);
+    }
+
+    private string HistoryExtension(
+        CallHistoryItem item)
+    {
+        var extension =
+            ResolveRemoteExtension(
+                item.Number,
+                item.DisplayName);
+
+        return string.IsNullOrWhiteSpace(
+            extension)
+            ? "Unknown"
+            : extension;
+    }
+
+    private string DisplayActiveCallName(
+        string? nativeDisplayName,
+        string? remoteExtension)
+    {
+        return BuildContactIdentity(
+            nativeDisplayName,
+            remoteExtension);
+    }
+
+    private string BuildContactIdentity(
+        string? nativeDisplayName,
+        string? remoteValue)
+    {
+        var extension =
+            ResolveRemoteExtension(
+                remoteValue,
+                nativeDisplayName);
+
+        var contact =
+            FindContact(
+                extension);
+
+        if (contact is not null)
+        {
+            var name =
+                string.IsNullOrWhiteSpace(
+                    contact.Name)
+                    ? string.Empty
+                    : contact.Name.Trim();
+
+            var contactExtension =
+                CleanRemoteIdentity(
+                    contact.Extension);
+
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return string.IsNullOrWhiteSpace(
+                    contactExtension)
+                    ? "Unknown caller"
+                    : $"Extension {contactExtension}";
+            }
+
+            return string.IsNullOrWhiteSpace(
+                contactExtension)
+                ? name
+                : $"{name} ({contactExtension})";
+        }
+
+        var cleanedName =
+            CleanDisplayName(
+                nativeDisplayName);
+
+        if (!string.IsNullOrWhiteSpace(
+                cleanedName) &&
+            !string.Equals(
+                CleanRemoteIdentity(cleanedName),
+                extension,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return string.IsNullOrWhiteSpace(
+                extension)
+                ? cleanedName
+                : $"{cleanedName} ({extension})";
+        }
+
+        return string.IsNullOrWhiteSpace(
+            extension)
+            ? "Unknown caller"
+            : $"Extension {extension}";
+    }
+
+    private ExtensionDto? FindContact(
+        string? extension)
+    {
+        var cleanExtension =
+            CleanRemoteIdentity(
+                extension);
+
+        if (string.IsNullOrWhiteSpace(
+            cleanExtension))
+        {
+            return null;
+        }
+
+        return contacts.FirstOrDefault(
+            contact =>
+                string.Equals(
+                    CleanRemoteIdentity(
+                        contact.Extension),
+                    cleanExtension,
+                    StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string ResolveRemoteExtension(
+        string? primary,
+        string? secondary)
+    {
+        var primaryValue =
+            CleanRemoteIdentity(
+                primary);
+
+        if (!string.IsNullOrWhiteSpace(
+            primaryValue))
+        {
+            return primaryValue;
+        }
+
+        return CleanRemoteIdentity(
+            secondary);
+    }
+
+    private static string CleanDisplayName(
+        string? value)
+    {
+        if (string.IsNullOrWhiteSpace(
+            value))
+        {
+            return string.Empty;
+        }
+
+        var clean =
+            value.Trim()
+                .Trim('"');
+
+        var angleIndex =
+            clean.IndexOf('<');
+
+        if (angleIndex > 0)
+        {
+            clean =
+                clean[..angleIndex]
+                    .Trim()
+                    .Trim('"');
+        }
+
+        if (clean.StartsWith(
+                "sip:",
+                StringComparison.OrdinalIgnoreCase) ||
+            clean.Contains('@'))
+        {
+            return string.Empty;
+        }
+
+        return clean;
+    }
+
+    private static string CleanRemoteIdentity(
+        string? value)
+    {
+        if (string.IsNullOrWhiteSpace(
+            value))
+        {
+            return string.Empty;
+        }
+
+        var clean =
+            value.Trim()
+                .Trim('"');
+
+        var openingAngle =
+            clean.LastIndexOf('<');
+
+        var closingAngle =
+            clean.LastIndexOf('>');
+
+        if (openingAngle >= 0 &&
+            closingAngle > openingAngle)
+        {
+            clean =
+                clean.Substring(
+                    openingAngle + 1,
+                    closingAngle -
+                    openingAngle -
+                    1);
+        }
+
+        clean =
+            clean.Replace(
+                    "sip:",
+                    string.Empty,
+                    StringComparison.OrdinalIgnoreCase)
+                .Replace(
+                    "sips:",
+                    string.Empty,
+                    StringComparison.OrdinalIgnoreCase)
+                .Replace(
+                    "tel:",
+                    string.Empty,
+                    StringComparison.OrdinalIgnoreCase)
+                .Trim()
+                .Trim('<', '>', '"');
+
+        var semicolonIndex =
+            clean.IndexOf(';');
+
+        if (semicolonIndex >= 0)
+        {
+            clean =
+                clean[..semicolonIndex];
+        }
+
+        var atIndex =
+            clean.IndexOf('@');
+
+        if (atIndex >= 0)
+        {
+            clean =
+                clean[..atIndex];
+        }
+
+        var openingParenthesis =
+            clean.LastIndexOf('(');
+
+        var closingParenthesis =
+            clean.LastIndexOf(')');
+
+        if (openingParenthesis >= 0 &&
+            closingParenthesis >
+            openingParenthesis)
+        {
+            var parenthesized =
+                clean.Substring(
+                        openingParenthesis + 1,
+                        closingParenthesis -
+                        openingParenthesis -
+                        1)
+                    .Trim();
+
+            if (!string.IsNullOrWhiteSpace(
+                parenthesized))
+            {
+                clean =
+                    parenthesized;
+            }
+        }
+
+        return clean.Trim();
+    }
+
+    private static string HistoryDirectionText(
+        CallHistoryItem item)
+    {
+        if (item.IsMissed)
+        {
+            return "Missed call";
+        }
+
+        return item.IsIncoming
+            ? "Incoming call"
+            : "Outgoing call";
+    }
+
+    private static string HistoryDirectionIcon(
+        CallHistoryItem item)
+    {
+        if (item.IsMissed)
+        {
+            return "↙";
+        }
+
+        return item.IsIncoming
+            ? "↙"
+            : "↗";
+    }
+
+    private static string HistoryDirectionCss(
+        CallHistoryItem item)
+    {
+        if (item.IsMissed)
+        {
+            return "missed";
+        }
+
+        return item.IsIncoming
+            ? "incoming"
+            : "outgoing";
+    }
+
+    private static string FormatHistoryDuration(
+        CallHistoryItem item)
+    {
+        if (item.IsMissed)
+        {
+            return "Missed";
+        }
+
+        if (item.DurationSeconds <= 0)
+        {
+            return "Not answered";
+        }
+
+        var duration =
+            TimeSpan.FromSeconds(
+                item.DurationSeconds);
+
+        return duration.TotalHours >= 1
+            ? duration.ToString(@"hh\:mm\:ss")
+            : duration.ToString(@"mm\:ss");
+    }
+
+    private static string FormatHistoryTime(
+        DateTimeOffset value)
+    {
+        var local = value.ToLocalTime();
+        var today = DateTimeOffset.Now.Date;
+
+        if (local.Date == today)
+        {
+            return $"Today {local:HH:mm}";
+        }
+
+        if (local.Date == today.AddDays(-1))
+        {
+            return $"Yesterday {local:HH:mm}";
+        }
+
+        if (local.Year ==
+            DateTimeOffset.Now.Year)
+        {
+            return local.ToString(
+                "dd MMM, HH:mm");
+        }
+
+        return local.ToString(
+            "dd MMM yyyy, HH:mm");
+    }
+
+    private static string Initial(string value)
+    {
+        return string.IsNullOrWhiteSpace(value)
+            ? "?"
+            : value[..1]
+                .ToUpperInvariant();
+    }
+
+    private static string FormatDuration(
+        DateTimeOffset started)
+    {
+        var duration =
+            DateTimeOffset.UtcNow - started;
+
+        return duration.TotalHours >= 1
+            ? duration.ToString(@"hh\:mm\:ss")
+            : $"{(int)duration.TotalMinutes:00}:" +
+              $"{duration.Seconds:00}";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        SipPhone.StateChanged -= OnPhoneStateChanged;
+        CallHistory.HistoryChanged -= OnHistoryChanged;
+
+        if (timerStop is not null)
+        {
+            await timerStop.CancelAsync();
+            timerStop.Dispose();
+        }
+
+        timer?.Dispose();
+    }
+}

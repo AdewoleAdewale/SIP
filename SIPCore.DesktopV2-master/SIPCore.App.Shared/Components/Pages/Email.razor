@@ -1,0 +1,1038 @@
+@page "/email"
+
+@using Microsoft.JSInterop
+@using SIPCore.App.Shared.Components.Email
+@using SIPCore.App.Shared.Models
+
+@inject SipCoreApiClient Api
+@inject AppState State
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>Business Email | SIPCore</PageTitle>
+
+<div class="em-page">
+    <header class="em-toolbar">
+        <div>
+            <p class="eyebrow">SIPCore Business Email</p>
+            <h1>Your company mailbox inside SIPCore</h1>
+            <p>
+                Connect corporate email accounts, manage folders and conversations,
+                reply, forward, create WorkDesk tasks and use AI to understand long threads.
+            </p>
+        </div>
+
+        <div class="em-toolbar-actions">
+            @if (CurrentView == EmailView.Mailbox && ActiveAccount is not null)
+            {
+                <label class="em-search">
+                    <span>⌕</span>
+                    <input type="search"
+                           placeholder="Search this mailbox"
+                           @bind="search"
+                           @bind:event="oninput"
+                           @onkeydown="HandleSearchKey" />
+                    @if (!string.IsNullOrWhiteSpace(search))
+                    {
+                        <button type="button" @onclick="ClearSearch">×</button>
+                    }
+                </label>
+
+                <button type="button"
+                        disabled="@loading"
+                        @onclick="SyncActiveAccountAsync">
+                    @(loading ? "Syncing…" : "↻ Sync")
+                </button>
+
+                <button type="button"
+                        class="primary"
+                        @onclick="OpenNewCompose">
+                    ✎ Compose
+                </button>
+            }
+            else if (CurrentView == EmailView.Accounts)
+            {
+                <button type="button"
+                        disabled="@loading"
+                        @onclick="LoadAccountsAsync">
+                    @(loading ? "Refreshing…" : "↻ Refresh")
+                </button>
+
+                <button type="button"
+                        class="primary"
+                        @onclick="OpenConnect">
+                    ＋ Connect account
+                </button>
+            }
+        </div>
+    </header>
+
+    @if (!string.IsNullOrWhiteSpace(error))
+    {
+        <div class="em-alert error" role="alert">
+            <strong>Email error</strong>
+            <span>@error</span>
+            <button type="button" @onclick="ClearMessages">×</button>
+        </div>
+    }
+    else if (!string.IsNullOrWhiteSpace(notice))
+    {
+        <div class="em-alert success" role="status">
+            <strong>Business Email</strong>
+            <span>@notice</span>
+            <button type="button" @onclick="ClearMessages">×</button>
+        </div>
+    }
+
+    @if (loading && !ready)
+    {
+        <section class="panel em-loading">
+            <div class="em-spinner"></div>
+            <h2>Preparing Business Email</h2>
+            <p>Loading connected accounts, folders and messages.</p>
+        </section>
+    }
+    else
+    {
+        @switch (CurrentView)
+        {
+            case EmailView.Accounts:
+                <EmailAccounts Accounts="accounts"
+                               IsBusy="loading"
+                               OnOpen="OpenAccountAsync"
+                               OnSync="SyncAccountAsync"
+                               OnConnect="OpenConnect" />
+                break;
+
+            case EmailView.Connect:
+                <EmailConnect CurrentCompanyId="CompanyId"
+                              CurrentExtension="Extension"
+                              CurrentDisplayName="State.Session.DisplayName"
+                              IsSaving="saving"
+                              OnCancel="BackToAccounts"
+                              OnConnect="ConnectAccountAsync" />
+                break;
+
+            case EmailView.Mailbox:
+                <EmailMailbox Account="ActiveAccount"
+                              Accounts="accounts"
+                              Folders="folders"
+                              Messages="messages"
+                              SelectedFolderId="selectedFolderId"
+                              SelectedMessageId="selectedMessage?.Id"
+                              Page="page"
+                              HasMore="hasMore"
+                              IsLoading="loading"
+                              OnSelectAccount="OpenAccountAsync"
+                              OnSelectFolder="OpenFolderAsync"
+                              OnOpenMessage="OpenMessageAsync"
+                              OnToggleStar="ToggleStarAsync"
+                              OnLoadMore="LoadMoreAsync" />
+                break;
+
+            case EmailView.Message:
+                <EmailMessageDetail Message="selectedMessage"
+                                    Thread="threadMessages"
+                                    Folders="folders"
+                                    AiResult="aiResult"
+                                    IsBusy="saving"
+                                    IsAiBusy="aiLoading"
+                                    OnBack="BackToMailbox"
+                                    OnReply="OpenReply"
+                                    OnReplyAll="OpenReplyAll"
+                                    OnForward="OpenForward"
+                                    OnToggleRead="ToggleReadAsync"
+                                    OnToggleStar="ToggleSelectedStarAsync"
+                                    OnDelete="DeleteSelectedAsync"
+                                    OnMove="MoveSelectedAsync"
+                                    OnCopy="CopySelectedAsync"
+                                    OnDownloadAttachment="DownloadAttachmentAsync"
+                                    OnAnalyze="AnalyzeThreadAsync"
+                                    OnCreateTask="ConvertSelectedToTaskAsync" />
+                break;
+
+            case EmailView.Compose:
+                <EmailCompose Accounts="accounts"
+                              Mode="composeMode"
+                              Source="composeSource"
+                              InitialBody="composeInitialBody"
+                              IsSaving="saving"
+                              OnCancel="BackFromCompose"
+                              OnSend="SendComposeAsync"
+                              OnSaveDraft="SaveDraftAsync" />
+                break;
+        }
+    }
+</div>
+
+@code {
+    private List<MailAccountDto> accounts = [];
+    private List<MailFolderDto> folders = [];
+    private List<MailMessageDto> messages = [];
+    private List<MailMessageDetailDto> threadMessages = [];
+
+    private MailMessageDetailDto? selectedMessage;
+    private EmailAiAnalyzeResponse? aiResult;
+
+    private EmailView CurrentView = EmailView.Accounts;
+
+    private long activeAccountId;
+    private long? selectedFolderId;
+
+    private int page = 1;
+    private const int PageSize = 30;
+    private bool hasMore;
+
+    private bool loading;
+    private bool ready;
+    private bool saving;
+    private bool aiLoading;
+
+    private string search = "";
+    private string notice = "";
+    private string error = "";
+
+    private EmailComposeMode composeMode = EmailComposeMode.New;
+    private MailMessageDetailDto? composeSource;
+    private string composeInitialBody = "";
+
+    private int CompanyId => State.Session.CompanyId;
+    private string Extension => State.Session.Extension ?? "";
+
+    private MailAccountDto? ActiveAccount =>
+        accounts.FirstOrDefault(account => account.Id == activeAccountId);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        if (!State.IsAuthenticated)
+        {
+            Navigation.NavigateTo("/login", replace: true);
+            return;
+        }
+
+        await LoadAccountsAsync();
+    }
+
+    private async Task LoadAccountsAsync()
+    {
+        if (loading)
+        {
+            return;
+        }
+
+        loading = true;
+        error = "";
+
+        try
+        {
+            accounts =
+                await Api.GetMailAccountsAsync(
+                    CompanyId,
+                    Extension);
+
+            ready = true;
+
+            if (accounts.Count == 0)
+            {
+                CurrentView = EmailView.Accounts;
+                activeAccountId = 0;
+                folders = [];
+                messages = [];
+                return;
+            }
+
+            if (activeAccountId == 0 ||
+                accounts.All(account => account.Id != activeAccountId))
+            {
+                activeAccountId =
+                    accounts.FirstOrDefault(account => account.IsDefault)?.Id
+                    ?? accounts[0].Id;
+            }
+
+            await LoadMailboxAsync(
+                activeAccountId,
+                preserveFolder: false);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task OpenAccountAsync(long accountId)
+    {
+        activeAccountId = accountId;
+        selectedMessage = null;
+        threadMessages = [];
+        aiResult = null;
+        search = "";
+
+        await LoadMailboxAsync(
+            accountId,
+            preserveFolder: false);
+
+        CurrentView = EmailView.Mailbox;
+    }
+
+    private async Task LoadMailboxAsync(
+        long accountId,
+        bool preserveFolder)
+    {
+        if (!preserveFolder)
+        {
+            selectedFolderId = null;
+        }
+
+        folders =
+            await Api.GetMailFoldersAsync(
+                accountId,
+                Extension);
+
+        if (!selectedFolderId.HasValue)
+        {
+            selectedFolderId =
+                folders.FirstOrDefault(folder =>
+                    folder.FolderType ==
+                    MailFolderType.Inbox)
+                ?.Id
+                ?? folders.FirstOrDefault(folder =>
+                    string.Equals(
+                        folder.Name,
+                        "Inbox",
+                        StringComparison.OrdinalIgnoreCase))
+                ?.Id
+                ?? folders.FirstOrDefault()?.Id;
+        }
+
+        page = 1;
+
+        var response =
+            await Api.GetMailMessagesAsync(
+                accountId,
+                Extension,
+                selectedFolderId,
+                search,
+                page,
+                PageSize);
+
+        messages = response.Messages ?? [];
+        hasMore = response.HasMore;
+    }
+
+    private async Task OpenFolderAsync(long folderId)
+    {
+        if (ActiveAccount is null)
+        {
+            return;
+        }
+
+        selectedFolderId = folderId;
+        selectedMessage = null;
+        aiResult = null;
+        page = 1;
+        loading = true;
+        error = "";
+
+        try
+        {
+            var response =
+                await Api.GetMailMessagesAsync(
+                    ActiveAccount.Id,
+                    Extension,
+                    selectedFolderId,
+                    search,
+                    page,
+                    PageSize);
+
+            messages = response.Messages ?? [];
+            hasMore = response.HasMore;
+            CurrentView = EmailView.Mailbox;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task OpenMessageAsync(MailMessageDto message)
+    {
+        loading = true;
+        error = "";
+
+        try
+        {
+            selectedMessage =
+                await Api.GetMailMessageAsync(
+                    message.Id,
+                    Extension);
+
+            if (!selectedMessage.IsRead)
+            {
+                await Api.MarkMailReadAsync(
+                    selectedMessage.Id,
+                    Extension,
+                    true);
+
+                selectedMessage.IsRead = true;
+                message.IsRead = true;
+            }
+
+            threadMessages = [];
+
+            var threadId =
+                !string.IsNullOrWhiteSpace(selectedMessage.ThreadId)
+                    ? selectedMessage.ThreadId
+                    : selectedMessage.ProviderThreadId;
+
+            if (!string.IsNullOrWhiteSpace(threadId))
+            {
+                try
+                {
+                    threadMessages =
+                        await Api.GetMailThreadAsync(
+                            threadId,
+                            Extension);
+                }
+                catch
+                {
+                    threadMessages = [selectedMessage];
+                }
+            }
+            else
+            {
+                threadMessages = [selectedMessage];
+            }
+
+            aiResult = null;
+            CurrentView = EmailView.Message;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task SyncActiveAccountAsync()
+    {
+        if (ActiveAccount is null)
+        {
+            return;
+        }
+
+        await SyncAccountAsync(
+            ActiveAccount.Id);
+    }
+
+    private async Task SyncAccountAsync(long accountId)
+    {
+        if (loading)
+        {
+            return;
+        }
+
+        loading = true;
+        ClearMessages();
+
+        try
+        {
+            var response =
+                await Api.SyncMailAccountAsync(
+                    accountId,
+                    Extension);
+
+            activeAccountId = accountId;
+
+            await LoadMailboxAsync(
+                accountId,
+                preserveFolder: true);
+
+            CurrentView = EmailView.Mailbox;
+            notice = response.Message ?? "Mailbox synchronized.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task ToggleStarAsync(MailMessageDto message)
+    {
+        try
+        {
+            var newValue = !message.IsStarred;
+
+            await Api.StarMailAsync(
+                message.Id,
+                Extension,
+                newValue);
+
+            message.IsStarred = newValue;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private async Task ToggleSelectedStarAsync()
+    {
+        if (selectedMessage is null)
+        {
+            return;
+        }
+
+        var newValue = !selectedMessage.IsStarred;
+
+        await Api.StarMailAsync(
+            selectedMessage.Id,
+            Extension,
+            newValue);
+
+        selectedMessage.IsStarred = newValue;
+
+        var summary =
+            messages.FirstOrDefault(message =>
+                message.Id == selectedMessage.Id);
+
+        if (summary is not null)
+        {
+            summary.IsStarred = newValue;
+        }
+    }
+
+    private async Task ToggleReadAsync()
+    {
+        if (selectedMessage is null)
+        {
+            return;
+        }
+
+        var newValue = !selectedMessage.IsRead;
+
+        await Api.MarkMailReadAsync(
+            selectedMessage.Id,
+            Extension,
+            newValue);
+
+        selectedMessage.IsRead = newValue;
+
+        var summary =
+            messages.FirstOrDefault(message =>
+                message.Id == selectedMessage.Id);
+
+        if (summary is not null)
+        {
+            summary.IsRead = newValue;
+        }
+    }
+
+    private async Task DeleteSelectedAsync()
+    {
+        if (selectedMessage is null)
+        {
+            return;
+        }
+
+        saving = true;
+        ClearMessages();
+
+        try
+        {
+            await Api.DeleteMailAsync(
+                selectedMessage.Id,
+                Extension);
+
+            messages.RemoveAll(message =>
+                message.Id == selectedMessage.Id);
+
+            selectedMessage = null;
+            CurrentView = EmailView.Mailbox;
+            notice = "Message deleted.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task MoveSelectedAsync(long folderId)
+    {
+        if (selectedMessage is null)
+        {
+            return;
+        }
+
+        saving = true;
+
+        try
+        {
+            await Api.MoveMailAsync(
+                selectedMessage.Id,
+                new MoveMailRequest
+                {
+                    Extension = Extension,
+                    TargetFolderId = folderId
+                });
+
+            messages.RemoveAll(message =>
+                message.Id == selectedMessage.Id);
+
+            selectedMessage = null;
+            CurrentView = EmailView.Mailbox;
+            notice = "Message moved.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task CopySelectedAsync(long folderId)
+    {
+        if (selectedMessage is null)
+        {
+            return;
+        }
+
+        saving = true;
+
+        try
+        {
+            await Api.CopyMailAsync(
+                selectedMessage.Id,
+                new MoveMailRequest
+                {
+                    Extension = Extension,
+                    TargetFolderId = folderId
+                });
+
+            notice = "Message copied.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task DownloadAttachmentAsync(
+        MailAttachmentDto attachment)
+    {
+        try
+        {
+            var bytes =
+                await Api.DownloadMailAttachmentAsync(
+                    attachment.Id,
+                    Extension);
+
+            await JS.InvokeVoidAsync(
+                "sipcoreEmail.downloadBase64",
+                attachment.FileName,
+                string.IsNullOrWhiteSpace(attachment.ContentType)
+                    ? "application/octet-stream"
+                    : attachment.ContentType,
+                Convert.ToBase64String(bytes));
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private async Task AnalyzeThreadAsync()
+    {
+        if (selectedMessage is null ||
+            aiLoading)
+        {
+            return;
+        }
+
+        aiLoading = true;
+        error = "";
+
+        try
+        {
+            var source =
+                threadMessages.Count > 0
+                    ? threadMessages
+                    : [selectedMessage];
+
+            aiResult =
+                await Api.AnalyzeEmailThreadAsync(
+                    new EmailAiAnalyzeRequest
+                    {
+                        ThreadId =
+                            selectedMessage.ThreadId
+                            ?? selectedMessage.ProviderThreadId
+                            ?? selectedMessage.Id.ToString(),
+
+                        Messages =
+                            source.Select(message =>
+                                new EmailAiMessageDto
+                                {
+                                    From =
+                                        message.FromName ?? "",
+                                    Email =
+                                        message.FromEmail ?? "",
+                                    Subject =
+                                        message.Subject ?? "",
+                                    Date =
+                                        message.ReceivedAtUtc
+                                        ?? message.ReceivedAt
+                                        ?? "",
+                                    Body =
+                                        !string.IsNullOrWhiteSpace(message.BodyText)
+                                            ? message.BodyText
+                                            : message.BodyHtml ?? ""
+                                })
+                                .ToList()
+                    });
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            aiLoading = false;
+        }
+    }
+
+    private async Task ConvertSelectedToTaskAsync()
+    {
+        if (selectedMessage is null)
+        {
+            return;
+        }
+
+        saving = true;
+
+        try
+        {
+            var task =
+                await Api.ConvertMailToTaskAsync(
+                    new ConvertMailToTaskRequest
+                    {
+                        CompanyId = CompanyId,
+                        ActorExtension = Extension,
+                        MailMessageId = selectedMessage.Id,
+                        AssignedExtensions = [Extension],
+                        Priority = "Normal"
+                    });
+
+            notice = $"WorkDesk task created: {task.Title}";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task LoadMoreAsync()
+    {
+        if (ActiveAccount is null ||
+            !hasMore ||
+            loading)
+        {
+            return;
+        }
+
+        loading = true;
+
+        try
+        {
+            page++;
+
+            var response =
+                await Api.GetMailMessagesAsync(
+                    ActiveAccount.Id,
+                    Extension,
+                    selectedFolderId,
+                    search,
+                    page,
+                    PageSize);
+
+            messages.AddRange(
+                response.Messages ?? []);
+
+            hasMore = response.HasMore;
+        }
+        catch (Exception ex)
+        {
+            page--;
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task HandleSearchKey(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter" &&
+            ActiveAccount is not null)
+        {
+            await OpenFolderAsync(
+                selectedFolderId
+                ?? folders.FirstOrDefault()?.Id
+                ?? 0);
+        }
+    }
+
+    private async Task ConnectAccountAsync(
+        ConnectMailAccountRequest request)
+    {
+        if (saving)
+        {
+            return;
+        }
+
+        saving = true;
+        ClearMessages();
+
+        try
+        {
+            var account =
+                await Api.ConnectMailAccountAsync(request);
+
+            await LoadAccountsAsync();
+
+            notice =
+                $"{account.EmailAddress} connected successfully.";
+
+            await OpenAccountAsync(account.Id);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private void OpenConnect()
+    {
+        ClearMessages();
+        CurrentView = EmailView.Connect;
+    }
+
+    private void BackToAccounts()
+    {
+        CurrentView = EmailView.Accounts;
+    }
+
+    private void BackToMailbox()
+    {
+        selectedMessage = null;
+        aiResult = null;
+        CurrentView = EmailView.Mailbox;
+    }
+
+    private void OpenNewCompose()
+    {
+        composeMode = EmailComposeMode.New;
+        composeSource = null;
+        composeInitialBody = "";
+        CurrentView = EmailView.Compose;
+    }
+
+    private void OpenReply()
+    {
+        composeMode = EmailComposeMode.Reply;
+        composeSource = selectedMessage;
+        composeInitialBody = "";
+        CurrentView = EmailView.Compose;
+    }
+
+    private void OpenReplyAll()
+    {
+        composeMode = EmailComposeMode.ReplyAll;
+        composeSource = selectedMessage;
+        composeInitialBody = "";
+        CurrentView = EmailView.Compose;
+    }
+
+    private void OpenForward()
+    {
+        composeMode = EmailComposeMode.Forward;
+        composeSource = selectedMessage;
+        composeInitialBody = "";
+        CurrentView = EmailView.Compose;
+    }
+
+    private void BackFromCompose()
+    {
+        CurrentView =
+            composeSource is null
+                ? EmailView.Mailbox
+                : EmailView.Message;
+    }
+
+    private async Task SendComposeAsync(
+        EmailComposeRequest request)
+    {
+        saving = true;
+        ClearMessages();
+
+        try
+        {
+            switch (request.Mode)
+            {
+                case EmailComposeMode.Reply:
+                    await Api.ReplyMailAsync(
+                        new ReplyMailRequest
+                        {
+                            AccountId = request.AccountId,
+                            OriginalMessageId = request.SourceMessageId,
+                            Extension = Extension,
+                            BodyHtml = request.BodyHtml
+                        });
+                    break;
+
+                case EmailComposeMode.ReplyAll:
+                    await Api.ReplyAllMailAsync(
+                        new ReplyMailRequest
+                        {
+                            AccountId = request.AccountId,
+                            OriginalMessageId = request.SourceMessageId,
+                            Extension = Extension,
+                            BodyHtml = request.BodyHtml
+                        });
+                    break;
+
+                case EmailComposeMode.Forward:
+                    await Api.ForwardMailAsync(
+                        new ForwardMailRequest
+                        {
+                            AccountId = request.AccountId,
+                            OriginalMessageId = request.SourceMessageId,
+                            Extension = Extension,
+                            To = request.To,
+                            Cc = request.Cc,
+                            Bcc = request.Bcc,
+                            BodyHtml = request.BodyHtml
+                        });
+                    break;
+
+                default:
+                    await Api.SendMailAsync(
+                        new SendMailRequest
+                        {
+                            MailAccountId = request.AccountId,
+                            Extension = Extension,
+                            To = request.To,
+                            Cc = request.Cc,
+                            Bcc = request.Bcc,
+                            Subject = request.Subject,
+                            BodyHtml = request.BodyHtml,
+                            BodyText = request.BodyText
+                        });
+                    break;
+            }
+
+            await Api.SyncMailAccountAsync(
+                request.AccountId,
+                Extension);
+
+            await LoadMailboxAsync(
+                request.AccountId,
+                preserveFolder: true);
+
+            CurrentView = EmailView.Mailbox;
+            composeSource = null;
+            notice = "Email sent successfully.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task SaveDraftAsync(
+        EmailComposeRequest request)
+    {
+        saving = true;
+
+        try
+        {
+            await Api.SaveMailDraftAsync(
+                new SaveDraftRequest
+                {
+                    AccountId = request.AccountId,
+                    Extension = Extension,
+                    To = request.To,
+                    Cc = request.Cc,
+                    Bcc = request.Bcc,
+                    Subject = request.Subject,
+                    BodyHtml = request.BodyHtml,
+                    Attachments = []
+                });
+
+            notice = "Draft saved.";
+            CurrentView = EmailView.Mailbox;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private void ClearSearch()
+    {
+        search = "";
+    }
+
+    private void ClearMessages()
+    {
+        notice = "";
+        error = "";
+    }
+}

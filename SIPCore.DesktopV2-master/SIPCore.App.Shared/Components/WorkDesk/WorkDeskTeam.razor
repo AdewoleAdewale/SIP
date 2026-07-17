@@ -1,0 +1,71 @@
+@using SIPCore.App.Shared.Models
+
+<section class="panel">
+    <div class="wd-section-heading">
+        <div>
+            <p class="eyebrow">WorkDesk team</p>
+            <h2>Available collaborators</h2>
+        </div>
+    </div>
+
+    @if (Contacts.Count == 0)
+    {
+        <div class="wd-empty">
+            <span>◎</span>
+            <h3>No collaborators returned</h3>
+            <p>WorkDesk-enabled contacts will appear here.</p>
+        </div>
+    }
+    else
+    {
+        <div class="wd-team-grid">
+            @foreach (var contact in Contacts)
+            {
+                <article class="wd-person-card">
+                    <div class="wd-avatar-wrap">
+                        <span class="wd-avatar">
+                            @WorkDeskRules.Initials(
+                                WorkDeskRules.ContactName(contact))
+                        </span>
+
+                        <i class="@(contact.IsOnline ? "online" : "")"></i>
+                    </div>
+
+                    <div>
+                        <strong>@WorkDeskRules.ContactName(contact)</strong>
+                        <small>Ext. @contact.Extension</small>
+                        <span>
+                            @contact.CompanyName
+                            @(contact.IsExternal ? " • Federated" : "")
+                        </span>
+                    </div>
+
+                    <footer>
+                        <button type="button"
+                                disabled="@(!contact.CanCall)"
+                                @onclick="() => OnCall.InvokeAsync(contact)">
+                            ☎ Call
+                        </button>
+
+                        <button type="button"
+                                disabled="@(!contact.CanMessage)"
+                                @onclick="() => OnMessage.InvokeAsync(contact)">
+                            💬 Message
+                        </button>
+                    </footer>
+                </article>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ExtensionDto> Contacts { get; set; } = [];
+
+    [Parameter]
+    public EventCallback<ExtensionDto> OnCall { get; set; }
+
+    [Parameter]
+    public EventCallback<ExtensionDto> OnMessage { get; set; }
+}

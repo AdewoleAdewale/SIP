@@ -1,0 +1,49 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "windows-x64-stub",
+      "generator": "Visual Studio 18 2026",
+      "binaryDir": "${sourceDir}/build/windows-x64-stub",
+      "architecture": "x64",
+      "cacheVariables": {
+        "SIPCORE_WITH_PJSIP": "OFF",
+        "SIPCORE_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-pjsip",
+      "inherits": "windows-x64-stub",
+      "binaryDir": "${sourceDir}/build/windows-x64-pjsip",
+      "cacheVariables": {
+        "SIPCORE_WITH_PJSIP": "ON"
+      }
+    },
+    {
+      "name": "macos-arm64-stub",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/macos-arm64-stub",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "SIPCORE_WITH_PJSIP": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-x64-stub-release",
+      "configurePreset": "windows-x64-stub",
+      "configuration": "Release"
+    },
+    {
+      "name": "windows-x64-pjsip-release",
+      "configurePreset": "windows-x64-pjsip",
+      "configuration": "Release"
+    },
+    {
+      "name": "macos-arm64-stub-release",
+      "configurePreset": "macos-arm64-stub"
+    }
+  ]
+}

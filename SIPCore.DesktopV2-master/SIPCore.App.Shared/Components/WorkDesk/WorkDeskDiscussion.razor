@@ -1,0 +1,735 @@
+@using SIPCore.App.Shared.Models
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.JSInterop
+
+@inject IJSRuntime JS
+
+@implements IAsyncDisposable
+
+@if (Task is null || Detail is null)
+{
+    <section class="panel wd-empty">
+        <span>💬</span>
+        <h3>Discussion unavailable</h3>
+        <p>Open a task before viewing its discussion.</p>
+    </section>
+}
+else
+{
+    <section class="panel wd-discussion-shell">
+
+        <header class="wd-discussion-header">
+            <button type="button"
+                    class="wd-back"
+                    title="Back to task"
+                    aria-label="Back to task"
+                    @onclick="OnBack">
+                ←
+            </button>
+
+            <div class="wd-discussion-heading">
+                <p class="eyebrow">Task discussion</p>
+
+                <h2 title="@Task.Title">
+                    @Task.Title
+                </h2>
+
+                <small>
+                    @CommentCount
+                    @(CommentCount == 1 ? "comment" : "comments")
+                </small>
+            </div>
+
+            <button type="button"
+                    class="wd-discussion-refresh"
+                    disabled="@IsRefreshing"
+                    @onclick="RefreshAsync">
+                @(IsRefreshing ? "Refreshing…" : "↻ Refresh")
+            </button>
+        </header>
+
+        <div class="wd-discussion-thread-wrapper">
+
+            <div class="wd-discussion-body"
+                 id="@discussionElementId"
+                 @ref="discussionElement"
+                 aria-label="Task discussion messages">
+
+                @if (RootComments.Count == 0)
+                {
+                    <div class="wd-empty compact">
+                        <span>💬</span>
+                        <h3>No discussion yet</h3>
+                        <p>
+                            Start the conversation with a task update,
+                            question or reply.
+                        </p>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var comment in RootComments)
+                    {
+                        <WorkDeskCommentNode Comment="comment"
+                                             Contacts="Contacts"
+                                             Depth="0"
+                                             OnReply="BeginReply"
+                                             OnOpenAttachment="OnOpenAttachment" />
+                    }
+
+                    <div class="wd-discussion-end-marker"
+                         aria-hidden="true">
+                    </div>
+                }
+            </div>
+
+            @if (showScrollToLatest)
+            {
+                <button type="button"
+                        class="wd-scroll-latest"
+                        title="Scroll to latest comment"
+                        aria-label="Scroll to latest comment"
+                        @onclick="ScrollToLatestAsync">
+
+                    <span aria-hidden="true">↓</span>
+
+                    <span>Latest</span>
+
+                    @if (unseenCommentCount > 0)
+                    {
+                        <strong>
+                            @(unseenCommentCount > 99
+                                ? "99+"
+                                : unseenCommentCount.ToString())
+                        </strong>
+                    }
+                </button>
+            }
+        </div>
+
+        <footer class="wd-comment-composer">
+
+            @if (!string.IsNullOrWhiteSpace(replyToCommentId))
+            {
+                <div class="wd-reply-banner">
+                    <div>
+                        <span aria-hidden="true">↩</span>
+
+                        <span>
+                            Replying to
+                            <strong>@replyToLabel</strong>
+                        </span>
+                    </div>
+
+                    <button type="button"
+                            title="Cancel reply"
+                            aria-label="Cancel reply"
+                            @onclick="CancelReply">
+                        ×
+                    </button>
+                </div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(
+                attachmentError))
+            {
+                <div class="wd-discussion-attachment-error"
+                     role="alert">
+                    <span aria-hidden="true">!</span>
+                    <span>@attachmentError</span>
+
+                    <button type="button"
+                            title="Dismiss"
+                            aria-label="Dismiss attachment error"
+                            @onclick="ClearAttachmentError">
+                        ×
+                    </button>
+                </div>
+            }
+
+            @if (selectedAttachment is not null)
+            {
+                <div class="wd-discussion-selected-attachment">
+                    <span aria-hidden="true">📎</span>
+
+                    <span>
+                        <strong>@selectedAttachment.Name</strong>
+                        <small>
+                            @WorkDeskRules.FileSizeText(
+                                selectedAttachment.Size)
+                        </small>
+                    </span>
+
+                    <button type="button"
+                            title="Remove attachment"
+                            aria-label="Remove selected attachment"
+                            disabled="@IsUploadingAttachment"
+                            @onclick="ClearSelectedAttachment">
+                        ×
+                    </button>
+                </div>
+            }
+
+            <div class="wd-comment-composer-row">
+                <label class="wd-discussion-attachment-button @(ComposerDisabled ? "disabled" : "")"
+                       title="Add attachment"
+                       aria-label="Add attachment">
+                    📎
+
+                    <InputFile class="wd-hidden-file-input"
+                               disabled="@ComposerDisabled"
+                               OnChange="SelectAttachmentAsync" />
+                </label>
+
+                <textarea placeholder="Write a task update, question or reply…"
+                          aria-label="Write a task discussion comment"
+                          disabled="@ComposerDisabled"
+                          @bind="body"
+                          @bind:event="oninput"
+                          @onkeydown="HandleComposerKeyDown">
+                </textarea>
+
+                <button type="button"
+                        class="primary wd-send-comment"
+                        disabled="@(!CanSubmitComposer)"
+                        @onclick="SubmitComposerAsync">
+
+                    @if (IsSaving || IsUploadingAttachment)
+                    {
+                        <span class="wd-comment-spinner"></span>
+
+                        <span>
+                            @(IsUploadingAttachment
+                                ? "Uploading…"
+                                : "Posting…")
+                        </span>
+                    }
+                    else if (selectedAttachment is not null)
+                    {
+                        <span>Send file</span>
+                        <span aria-hidden="true">↗</span>
+                    }
+                    else
+                    {
+                        <span>Send</span>
+                        <span aria-hidden="true">➤</span>
+                    }
+                </button>
+            </div>
+
+            <div class="wd-comment-composer-help">
+                <small>
+                    Enter to send
+                    <span>•</span>
+                    Shift + Enter for a new line
+                </small>
+
+                @if (WorkDeskRules.IsClosed(Task))
+                {
+                    <small class="wd-discussion-closed">
+                        This task is closed. Discussion is read-only.
+                    </small>
+                }
+            </div>
+        </footer>
+    </section>
+}
+
+@code {
+    private readonly string discussionElementId =
+        $"wd-discussion-{Guid.NewGuid():N}";
+
+    private ElementReference discussionElement;
+    private DotNetObjectReference<WorkDeskDiscussion>? dotNetReference;
+
+    private string body = string.Empty;
+    private string? replyToCommentId;
+    private string replyToLabel = string.Empty;
+    private string attachmentError = string.Empty;
+    private IBrowserFile? selectedAttachment;
+
+    private bool javascriptReady;
+    private bool initialScrollPending;
+    private bool forceScrollPending;
+    private bool showScrollToLatest;
+    private bool wasNearBottom = true;
+    private bool disposed;
+
+    private int previousCommentCount;
+    private int unseenCommentCount;
+
+    [Parameter]
+    public WorkTaskDto? Task { get; set; }
+
+    [Parameter]
+    public WorkTaskDetailResponse? Detail { get; set; }
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ExtensionDto> Contacts { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string CurrentExtension { get; set; } = string.Empty;
+
+    [Parameter]
+    public bool IsSaving { get; set; }
+
+    [Parameter]
+    public bool IsRefreshing { get; set; }
+
+    [Parameter]
+    public bool IsUploadingAttachment { get; set; }
+
+    [Parameter]
+    public EventCallback OnBack { get; set; }
+
+    [Parameter]
+    public EventCallback OnRefresh { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkDeskCommentRequest> OnPostComment { get; set; }
+
+    [Parameter]
+    public EventCallback<IBrowserFile> OnUploadAttachment { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnOpenAttachment { get; set; }
+
+    private int CommentCount =>
+        Detail?.Comments?.Count ?? 0;
+
+    private bool CanPost =>
+        Task is not null &&
+        !WorkDeskRules.IsClosed(Task) &&
+        !IsSaving &&
+        !IsUploadingAttachment &&
+        selectedAttachment is null &&
+        !string.IsNullOrWhiteSpace(body);
+
+    private bool ComposerDisabled =>
+        Task is null ||
+        WorkDeskRules.IsClosed(Task) ||
+        IsSaving ||
+        IsUploadingAttachment;
+
+    private bool CanUploadAttachment =>
+        selectedAttachment is not null &&
+        !ComposerDisabled;
+
+    private bool CanSubmitComposer =>
+        CanPost ||
+        CanUploadAttachment;
+
+    private IReadOnlyList<WorkTaskCommentDto> RootComments =>
+        Detail?.Comments?
+            .Where(comment =>
+                string.IsNullOrWhiteSpace(
+                    comment.ParentCommentId))
+            .OrderBy(comment =>
+                WorkDeskRules.ParseDate(
+                    comment.CreatedAt))
+            .ToList()
+        ?? [];
+
+    protected override void OnParametersSet()
+    {
+        var currentCount =
+            CommentCount;
+
+        if (Task is null ||
+            Detail is null)
+        {
+            previousCommentCount =
+                currentCount;
+
+            return;
+        }
+
+        if (previousCommentCount == 0 &&
+            currentCount > 0)
+        {
+            initialScrollPending =
+                true;
+        }
+        else if (currentCount >
+                 previousCommentCount)
+        {
+            var newCommentCount =
+                currentCount -
+                previousCommentCount;
+
+            if (wasNearBottom)
+            {
+                forceScrollPending =
+                    true;
+            }
+            else
+            {
+                unseenCommentCount +=
+                    newCommentCount;
+
+                showScrollToLatest =
+                    true;
+            }
+        }
+
+        previousCommentCount =
+            currentCount;
+    }
+
+    protected override async Task OnAfterRenderAsync(
+        bool firstRender)
+    {
+        if (disposed ||
+            Task is null ||
+            Detail is null)
+        {
+            return;
+        }
+
+        if (!javascriptReady)
+        {
+            try
+            {
+                dotNetReference ??=
+                    DotNetObjectReference.Create(
+                        this);
+
+                await JS.InvokeVoidAsync(
+                    "sipcoreWorkDeskDiscussion.initialize",
+                    discussionElementId,
+                    dotNetReference);
+
+                javascriptReady =
+                    true;
+
+                initialScrollPending =
+                    true;
+            }
+            catch (JSException)
+            {
+                /*
+                 * The page remains usable if JavaScript is
+                 * temporarily unavailable.
+                 */
+            }
+        }
+
+        if (javascriptReady &&
+            (initialScrollPending ||
+             forceScrollPending))
+        {
+            var smooth =
+                !initialScrollPending;
+
+            initialScrollPending =
+                false;
+
+            forceScrollPending =
+                false;
+
+            await ScrollToLatestInternalAsync(
+                smooth);
+        }
+    }
+
+    private void BeginReply(
+        WorkTaskCommentDto comment)
+    {
+        replyToCommentId =
+            comment.CommentId;
+
+        replyToLabel =
+            WorkDeskRules.PersonName(
+                comment.ExtensionNumber,
+                Contacts);
+    }
+
+    private void CancelReply()
+    {
+        replyToCommentId =
+            null;
+
+        replyToLabel =
+            string.Empty;
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (IsRefreshing)
+        {
+            return;
+        }
+
+        await OnRefresh.InvokeAsync();
+
+        if (wasNearBottom)
+        {
+            forceScrollPending =
+                true;
+        }
+    }
+
+    private async Task PostAsync()
+    {
+        if (!CanPost)
+        {
+            return;
+        }
+
+        var request =
+            new WorkDeskCommentRequest(
+                body.Trim(),
+                replyToCommentId);
+
+        /*
+         * The sender should always see their own newly posted
+         * comment immediately at the bottom.
+         */
+        wasNearBottom =
+            true;
+
+        forceScrollPending =
+            true;
+
+        await OnPostComment.InvokeAsync(
+            request);
+
+        body =
+            string.Empty;
+
+        CancelReply();
+
+        await InvokeAsync(
+            StateHasChanged);
+    }
+
+    private Task SelectAttachmentAsync(
+        InputFileChangeEventArgs args)
+    {
+        attachmentError =
+            string.Empty;
+
+        if (ComposerDisabled ||
+            args.FileCount == 0)
+        {
+            return global::System.Threading.Tasks.Task.CompletedTask;
+        }
+
+        var file =
+            args.File;
+
+        const long maximumAttachmentSize =
+            50L * 1024L * 1024L;
+
+        if (file.Size <= 0)
+        {
+            attachmentError =
+                "The selected attachment is empty.";
+
+            selectedAttachment =
+                null;
+
+            return InvokeAsync(
+                StateHasChanged);
+        }
+
+        if (file.Size > maximumAttachmentSize)
+        {
+            attachmentError =
+                "Attachments cannot exceed 50 MB.";
+
+            selectedAttachment =
+                null;
+
+            return InvokeAsync(
+                StateHasChanged);
+        }
+
+        selectedAttachment =
+            file;
+
+        return InvokeAsync(
+            StateHasChanged);
+    }
+
+    private void ClearAttachmentError()
+    {
+        attachmentError =
+            string.Empty;
+    }
+
+    private void ClearSelectedAttachment()
+    {
+        if (IsUploadingAttachment)
+        {
+            return;
+        }
+
+        selectedAttachment =
+            null;
+
+        attachmentError =
+            string.Empty;
+    }
+
+    private async Task UploadSelectedAttachmentAsync()
+    {
+        if (!CanUploadAttachment ||
+            selectedAttachment is null)
+        {
+            return;
+        }
+
+        var file =
+            selectedAttachment;
+
+        attachmentError =
+            string.Empty;
+
+        wasNearBottom =
+            true;
+
+        forceScrollPending =
+            true;
+
+        try
+        {
+            await OnUploadAttachment.InvokeAsync(
+                file);
+
+            /*
+             * Clear only after the parent confirms that both the physical
+             * upload and the discussion-reference comment succeeded.
+             */
+            selectedAttachment =
+                null;
+
+            forceScrollPending =
+                true;
+        }
+        catch (Exception exception)
+        {
+            attachmentError =
+                string.IsNullOrWhiteSpace(
+                    exception.Message)
+                    ? "The attachment could not be added. Please try again."
+                    : exception.Message;
+
+            /*
+             * Keep selectedAttachment so the user can retry.
+             */
+        }
+
+        await InvokeAsync(
+            StateHasChanged);
+    }
+
+    private async Task SubmitComposerAsync()
+    {
+        if (selectedAttachment is not null)
+        {
+            await UploadSelectedAttachmentAsync();
+            return;
+        }
+
+        await PostAsync();
+    }
+
+    private async Task HandleComposerKeyDown(
+        KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter" &&
+            !args.ShiftKey &&
+            CanSubmitComposer)
+        {
+            await SubmitComposerAsync();
+        }
+    }
+
+    private async Task ScrollToLatestAsync()
+    {
+        await ScrollToLatestInternalAsync(
+            smooth: true);
+    }
+
+    private async Task ScrollToLatestInternalAsync(
+        bool smooth)
+    {
+        if (!javascriptReady ||
+            disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync(
+                "sipcoreWorkDeskDiscussion.scrollToLatest",
+                discussionElementId,
+                smooth);
+
+            showScrollToLatest =
+                false;
+
+            unseenCommentCount =
+                0;
+
+            wasNearBottom =
+                true;
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnDiscussionScrollChanged(
+        bool isNearBottom)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        wasNearBottom =
+            isNearBottom;
+
+        if (isNearBottom)
+        {
+            showScrollToLatest =
+                false;
+
+            unseenCommentCount =
+                0;
+        }
+        else
+        {
+            showScrollToLatest =
+                true;
+        }
+
+        await InvokeAsync(
+            StateHasChanged);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed =
+            true;
+
+        if (javascriptReady)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync(
+                    "sipcoreWorkDeskDiscussion.dispose",
+                    discussionElementId);
+            }
+            catch
+            {
+            }
+        }
+
+        dotNetReference?.Dispose();
+    }
+}

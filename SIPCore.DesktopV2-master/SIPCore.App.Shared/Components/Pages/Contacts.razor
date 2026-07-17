@@ -1,0 +1,559 @@
+@page "/contacts"
+
+@inject SipCoreApiClient Api
+@inject AppState State
+@inject NavigationManager Navigation
+
+<PageTitle>Contacts | SIPCore</PageTitle>
+
+<section class="contacts-page">
+
+    <header class="contacts-toolbar">
+        <div>
+            <p class="eyebrow">Contacts &amp; Federation</p>
+            <h1>People you can reach</h1>
+            <p>
+                View company and federated contacts, check availability,
+                place calls, start conversations and access WorkDesk.
+            </p>
+        </div>
+
+        <div class="contacts-toolbar-actions">
+            <label class="contacts-search">
+                <span aria-hidden="true">⌕</span>
+
+                <input type="search"
+                       placeholder="Search name, extension or company"
+                       aria-label="Search contacts"
+                       autocomplete="off"
+                       @bind="search"
+                       @bind:event="oninput" />
+
+                @if (!string.IsNullOrWhiteSpace(search))
+                {
+                    <button type="button"
+                            title="Clear search"
+                            aria-label="Clear search"
+                            @onclick="ClearSearch">
+                        ×
+                    </button>
+                }
+            </label>
+
+            <button type="button"
+                    class="primary"
+                    disabled="@isLoading"
+                    @onclick="LoadAsync">
+                @(isLoading ? "Refreshing…" : "Refresh contacts")
+            </button>
+        </div>
+    </header>
+
+    <section class="contacts-summary-grid"
+             aria-label="Contact summary">
+
+        <article class="contact-summary-card">
+            <span class="contact-summary-icon">◎</span>
+
+            <div>
+                <small>Total contacts</small>
+                <strong>@contacts.Count</strong>
+                <span>Available in your directory</span>
+            </div>
+        </article>
+
+        <article class="contact-summary-card">
+            <span class="contact-summary-icon online">●</span>
+
+            <div>
+                <small>Online now</small>
+                <strong>@OnlineCount</strong>
+                <span>Ready to receive calls or messages</span>
+            </div>
+        </article>
+
+        <article class="contact-summary-card">
+            <span class="contact-summary-icon">↗</span>
+
+            <div>
+                <small>Federated contacts</small>
+                <strong>@ExternalCount</strong>
+                <span>Contacts from connected organisations</span>
+            </div>
+        </article>
+
+        <article class="contact-summary-card">
+            <span class="contact-summary-icon">✓</span>
+
+            <div>
+                <small>WorkDesk access</small>
+                <strong>@WorkDeskCount</strong>
+                <span>Can collaborate on tasks</span>
+            </div>
+        </article>
+
+    </section>
+
+    <section class="panel contacts-panel">
+
+        <header class="contacts-panel-header">
+            <div>
+                <h2>Directory</h2>
+
+                <small>
+                    @FilteredContacts.Count
+                    @(FilteredContacts.Count == 1
+                        ? "contact"
+                        : "contacts")
+                </small>
+            </div>
+
+            <div class="contacts-filter-tabs">
+                <button type="button"
+                        class="@(filter == ContactFilter.All ? "active" : string.Empty)"
+                        @onclick="() => SetFilter(ContactFilter.All)">
+                    All
+                </button>
+
+                <button type="button"
+                        class="@(filter == ContactFilter.Online ? "active" : string.Empty)"
+                        @onclick="() => SetFilter(ContactFilter.Online)">
+                    Online
+                </button>
+
+                <button type="button"
+                        class="@(filter == ContactFilter.Company ? "active" : string.Empty)"
+                        @onclick="() => SetFilter(ContactFilter.Company)">
+                    Company
+                </button>
+
+                <button type="button"
+                        class="@(filter == ContactFilter.Federated ? "active" : string.Empty)"
+                        @onclick="() => SetFilter(ContactFilter.Federated)">
+                    Federated
+                </button>
+            </div>
+        </header>
+
+        @if (isLoading && contacts.Count == 0)
+        {
+            <div class="contacts-empty">
+                <div class="contacts-spinner"></div>
+                <h3>Loading contacts</h3>
+                <p>Please wait while SIPCore retrieves your directory.</p>
+            </div>
+        }
+        else if (!string.IsNullOrWhiteSpace(errorMessage))
+        {
+            <div class="contacts-empty error">
+                <div class="contacts-empty-icon">!</div>
+                <h3>Contacts could not be loaded</h3>
+                <p>@errorMessage</p>
+
+                <button type="button"
+                        class="primary"
+                        @onclick="LoadAsync">
+                    Try again
+                </button>
+            </div>
+        }
+        else if (FilteredContacts.Count == 0)
+        {
+            <div class="contacts-empty">
+                <div class="contacts-empty-icon">◎</div>
+
+                <h3>No matching contacts</h3>
+
+                <p>
+                    Try another search or choose a different directory filter.
+                </p>
+            </div>
+        }
+        else
+        {
+            <div class="contacts-grid">
+                @foreach (var contact in FilteredContacts)
+                {
+                    <article class="contact-card"
+                             @key="contact.Extension">
+
+                        <header class="contact-card-header">
+                            <span class="contact-avatar-wrapper">
+                                <span class="contact-avatar">
+                                    @Initials(DisplayName(contact))
+                                </span>
+
+                                <span class="contact-presence
+                                    @(contact.IsOnline ? "online" : "offline")"
+                                      title="@(contact.IsOnline ? "Online" : "Offline")">
+                                </span>
+                            </span>
+
+                            <div class="contact-identity">
+                                <div class="contact-name-row">
+                                    <h3>@DisplayName(contact)</h3>
+
+                                    @if (contact.IsExternal)
+                                    {
+                                        <span class="federated-badge">
+                                            Federated
+                                        </span>
+                                    }
+                                </div>
+
+                                <p>
+                                    Extension @contact.Extension
+                                </p>
+
+                                <span class="contact-status
+                                    @(contact.IsOnline ? "online" : "offline")">
+                                    <span></span>
+                                    @(contact.IsOnline
+                                        ? "Online"
+                                        : DisplayStatus(contact))
+                                </span>
+                            </div>
+                        </header>
+
+                        <div class="contact-card-body">
+                            <dl>
+                                <div>
+                                    <dt>Company</dt>
+                                    <dd>
+                                        @(string.IsNullOrWhiteSpace(contact.CompanyName)
+                                            ? "Not available"
+                                            : contact.CompanyName)
+                                    </dd>
+                                </div>
+
+                                <div>
+                                    <dt>Extension</dt>
+                                    <dd>@contact.Extension</dd>
+                                </div>
+                            </dl>
+
+                            <div class="contact-permissions">
+                                @if (contact.CanCall)
+                                {
+                                    <span>Calling</span>
+                                }
+
+                                @if (contact.CanMessage)
+                                {
+                                    <span>Messaging</span>
+                                }
+
+                                @if (contact.CanViewPresence)
+                                {
+                                    <span>Presence</span>
+                                }
+
+                                @if (contact.CanUseWorkDesk)
+                                {
+                                    <span>WorkDesk</span>
+                                }
+                            </div>
+                        </div>
+
+                        <footer class="contact-actions">
+
+                            <button type="button"
+                                    class="contact-action primary-action"
+                                    disabled="@(!contact.CanCall)"
+                                    title="Call @DisplayName(contact)"
+                                    @onclick="() => CallContact(contact)">
+                                <span aria-hidden="true">☎</span>
+                                Call
+                            </button>
+
+                            <button type="button"
+                                    class="contact-action"
+                                    disabled="@(!contact.CanMessage)"
+                                    title="Message @DisplayName(contact)"
+                                    @onclick="() => MessageContact(contact)">
+                                <span aria-hidden="true">💬</span>
+                                Message
+                            </button>
+
+                            <button type="button"
+                                    class="contact-action"
+                                    disabled="@(!contact.CanUseWorkDesk)"
+                                    title="Open WorkDesk"
+                                    @onclick="() => OpenWorkDesk(contact)">
+                                <span aria-hidden="true">✓</span>
+                                WorkDesk
+                            </button>
+
+                        </footer>
+
+                    </article>
+                }
+            </div>
+        }
+
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(successMessage))
+    {
+        <div class="contact-toast success"
+             role="status">
+            <span>✓</span>
+            <strong>@successMessage</strong>
+
+            <button type="button"
+                    aria-label="Dismiss"
+                    @onclick="ClearStatus">
+                ×
+            </button>
+        </div>
+    }
+
+</section>
+
+@code {
+    private List<ExtensionDto> contacts = [];
+
+    private string search = string.Empty;
+    private string errorMessage = string.Empty;
+    private string successMessage = string.Empty;
+
+    private bool isLoading;
+
+    private ContactFilter filter =
+        ContactFilter.All;
+
+    private IReadOnlyList<ExtensionDto> FilteredContacts =>
+        contacts
+            .Where(MatchesFilter)
+            .Where(MatchesSearch)
+            .OrderByDescending(contact => contact.IsOnline)
+            .ThenBy(contact => DisplayName(contact))
+            .ThenBy(contact => contact.Extension)
+            .ToList();
+
+    private int OnlineCount =>
+        contacts.Count(contact => contact.IsOnline);
+
+    private int ExternalCount =>
+        contacts.Count(contact => contact.IsExternal);
+
+    private int WorkDeskCount =>
+        contacts.Count(contact => contact.CanUseWorkDesk);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!State.IsAuthenticated)
+        {
+            Navigation.NavigateTo(
+                "/login",
+                replace: true);
+
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (isLoading)
+        {
+            return;
+        }
+
+        if (!State.IsAuthenticated)
+        {
+            Navigation.NavigateTo(
+                "/login",
+                replace: true);
+
+            return;
+        }
+
+        isLoading = true;
+        errorMessage = string.Empty;
+        successMessage = string.Empty;
+
+        try
+        {
+            contacts =
+                await Api.GetExtensionsAsync(
+                    State.Session.Extension);
+
+            successMessage =
+                $"Loaded {contacts.Count} " +
+                $"{(contacts.Count == 1 ? "contact" : "contacts")}.";
+        }
+        catch (Exception exception)
+        {
+            contacts = [];
+
+            errorMessage =
+                string.IsNullOrWhiteSpace(exception.Message)
+                    ? "The contact directory could not be loaded."
+                    : exception.Message;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private bool MatchesFilter(
+        ExtensionDto contact)
+    {
+        return filter switch
+        {
+            ContactFilter.Online =>
+                contact.IsOnline,
+
+            ContactFilter.Company =>
+                !contact.IsExternal,
+
+            ContactFilter.Federated =>
+                contact.IsExternal,
+
+            _ => true
+        };
+    }
+
+    private bool MatchesSearch(
+        ExtensionDto contact)
+    {
+        if (string.IsNullOrWhiteSpace(search))
+        {
+            return true;
+        }
+
+        var value =
+            search.Trim();
+
+        return contact.Extension.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               contact.Name.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               contact.CompanyName.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               contact.Status.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void SetFilter(
+        ContactFilter value)
+    {
+        filter = value;
+    }
+
+    private void ClearSearch()
+    {
+        search = string.Empty;
+    }
+
+    private void CallContact(
+        ExtensionDto contact)
+    {
+        if (!contact.CanCall ||
+            string.IsNullOrWhiteSpace(contact.Extension))
+        {
+            return;
+        }
+
+        Navigation.NavigateTo(
+            "/calls?number=" +
+            Uri.EscapeDataString(
+                contact.Extension));
+    }
+
+    private void MessageContact(
+        ExtensionDto contact)
+    {
+        if (!contact.CanMessage ||
+            string.IsNullOrWhiteSpace(contact.Extension))
+        {
+            return;
+        }
+
+        Navigation.NavigateTo(
+            "/messages?extension=" +
+            Uri.EscapeDataString(
+                contact.Extension));
+    }
+
+    private void OpenWorkDesk(
+        ExtensionDto contact)
+    {
+        if (!contact.CanUseWorkDesk)
+        {
+            return;
+        }
+
+        Navigation.NavigateTo(
+            "/workdesk?extension=" +
+            Uri.EscapeDataString(
+                contact.Extension));
+    }
+
+    private static string DisplayName(
+        ExtensionDto contact)
+    {
+        return string.IsNullOrWhiteSpace(contact.Name)
+            ? $"Extension {contact.Extension}"
+            : contact.Name;
+    }
+
+    private static string DisplayStatus(
+        ExtensionDto contact)
+    {
+        return string.IsNullOrWhiteSpace(contact.Status)
+            ? "Offline"
+            : contact.Status;
+    }
+
+    private static string Initials(
+        string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "SC";
+        }
+
+        var parts =
+            value.Split(
+                ' ',
+                StringSplitOptions.RemoveEmptyEntries |
+                StringSplitOptions.TrimEntries);
+
+        if (parts.Length == 0)
+        {
+            return "SC";
+        }
+
+        return string.Concat(
+            parts
+                .Take(2)
+                .Select(part =>
+                    char.ToUpperInvariant(
+                        part[0])));
+    }
+
+    private void ClearStatus()
+    {
+        successMessage = string.Empty;
+        errorMessage = string.Empty;
+    }
+
+    private enum ContactFilter
+    {
+        All,
+        Online,
+        Company,
+        Federated
+    }
+}

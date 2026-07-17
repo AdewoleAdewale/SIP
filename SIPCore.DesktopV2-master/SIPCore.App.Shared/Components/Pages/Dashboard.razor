@@ -1,0 +1,552 @@
+@page "/"
+
+@inject SipCoreApiClient Api
+@inject AppState State
+@inject ISipPhoneService SipPhone
+@inject NavigationManager Navigation
+
+<PageTitle>Dashboard | SIPCore</PageTitle>
+
+@if (!pageReady)
+{
+    <div class="route-loading" role="status" aria-live="polite">
+        <img src="_content/SIPCore.App.Shared/images/sipcore-icon.png" alt="SIPCore" />
+        <strong>
+            @(State.IsAuthenticated
+                ? "Preparing your workspace…"
+                : "Opening secure login…")
+        </strong>
+    </div>
+}
+else
+{
+    <section class="dashboard-welcome">
+        <div>
+            <p class="eyebrow">Workspace overview</p>
+            <h1>@Greeting, @DisplayName</h1>
+            <p class="lead">Here is what needs your attention across communications and productivity.</p>
+        </div>
+
+        <div class="dashboard-presence">
+            <span class="registration-dot @RegistrationCss"></span>
+            <div>
+                <strong>@SipPhone.RegistrationState</strong>
+                <small>@State.Session.Extension • @State.Session.CompanyName</small>
+            </div>
+            <button type="button" disabled="@isLoading" @onclick="RefreshAsync">
+                @(isLoading ? "Refreshing…" : "Refresh")
+            </button>
+        </div>
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(loadWarning))
+    {
+        <p class="dashboard-warning" role="alert">@loadWarning</p>
+    }
+
+    <section class="dashboard-metrics" aria-label="Key workspace metrics">
+        <button type="button" class="dashboard-metric" @onclick='() => Navigation.NavigateTo("/calls")'>
+            <span class="metric-icon">☎</span>
+            <small>Telephony</small>
+            <strong>@SipPhone.RegistrationState</strong>
+            <em>@(SipPhone.ActiveCall is null ? "Ready for calls" : "Call in progress")</em>
+        </button>
+
+        <button type="button" class="dashboard-metric" @onclick='() => Navigation.NavigateTo("/workdesk")'>
+            <span class="metric-icon">✓</span>
+            <small>Open tasks</small>
+            <strong>@OpenTaskCount</strong>
+            <em>@workDeskDashboard.Overdue overdue</em>
+        </button>
+
+        <button type="button" class="dashboard-metric" @onclick='() => Navigation.NavigateTo("/meetings")'>
+            <span class="metric-icon">◉</span>
+            <small>Meetings</small>
+            <strong>@MeetingCount</strong>
+            <em>@LiveMeetingCount active</em>
+        </button>
+
+        <button type="button" class="dashboard-metric" @onclick='() => Navigation.NavigateTo("/contacts")'>
+            <span class="metric-icon">◎</span>
+            <small>Team online</small>
+            <strong>@OnlineContactCount</strong>
+            <em>@ContactCount accessible contacts</em>
+        </button>
+
+        <button type="button" class="dashboard-metric" @onclick='() => Navigation.NavigateTo("/email")'>
+            <span class="metric-icon">✉</span>
+            <small>Business email</small>
+            <strong>@ConnectedMailAccounts</strong>
+            <em>@(ConnectedMailAccounts == 1 ? "connected account" : "connected accounts")</em>
+        </button>
+    </section>
+
+    <section class="dashboard-grid">
+        <article class="panel dashboard-focus-card">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Priority focus</p>
+                    <h2>Tasks needing attention</h2>
+                </div>
+                <button type="button" @onclick='() => Navigation.NavigateTo("/workdesk")'>View WorkDesk</button>
+            </div>
+
+            @if (isLoading && PriorityTasks.Count == 0)
+            {
+                <div class="compact-empty">
+                    <strong>Loading tasks…</strong>
+                    <span>Please wait while your workspace is refreshed.</span>
+                </div>
+            }
+            else if (PriorityTasks.Count == 0)
+            {
+                <div class="compact-empty">
+                    <strong>No urgent task is waiting.</strong>
+                    <span>Your current workload is clear.</span>
+                </div>
+            }
+            else
+            {
+                <div class="dashboard-list">
+                    @foreach (var task in PriorityTasks)
+                    {
+                        <button type="button" class="dashboard-list-row" @key="task.TaskId" @onclick="() => OpenTask(task)">
+                            <span class="priority-indicator @PriorityCss(task.Priority)"></span>
+                            <span class="dashboard-list-content">
+                                <strong>@task.Title</strong>
+                                <small>@TaskMeta(task)</small>
+                            </span>
+                            <span class="status-chip">@task.Status</span>
+                        </button>
+                    }
+                </div>
+            }
+        </article>
+
+        <article class="panel quick-actions-card">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Quick actions</p>
+                    <h2>Start something</h2>
+                </div>
+            </div>
+
+            <div class="quick-action-grid">
+                <button type="button" @onclick='() => Navigation.NavigateTo("/calls")'>
+                    <span>☎</span><strong>Make a call</strong><small>Open desktop phone</small>
+                </button>
+                <button type="button" @onclick='() => Navigation.NavigateTo("/messages")'>
+                    <span>◌</span><strong>Send message</strong><small>Open conversations</small>
+                </button>
+                <button type="button" @onclick='() => Navigation.NavigateTo("/workdesk")'>
+                    <span>＋</span><strong>Create task</strong><small>Assign work quickly</small>
+                </button>
+                <button type="button" @onclick='() => Navigation.NavigateTo("/meetings")'>
+                    <span>◉</span><strong>Start meeting</strong><small>Create conference</small>
+                </button>
+                <button type="button" @onclick='() => Navigation.NavigateTo("/email")'>
+                    <span>✉</span><strong>Compose email</strong><small>Open business mail</small>
+                </button>
+                <button type="button" @onclick='() => Navigation.NavigateTo("/contacts")'>
+                    <span>◎</span><strong>Find colleague</strong><small>Search contacts</small>
+                </button>
+            </div>
+        </article>
+
+        <article class="panel dashboard-meetings-card">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Meetings</p>
+                    <h2>Upcoming and active</h2>
+                </div>
+                <button type="button" @onclick='() => Navigation.NavigateTo("/meetings")'>All meetings</button>
+            </div>
+
+            @if (isLoading && UpcomingMeetings.Count == 0)
+            {
+                <div class="compact-empty">
+                    <strong>Loading meetings…</strong>
+                    <span>Your meeting schedule is being refreshed.</span>
+                </div>
+            }
+            else if (UpcomingMeetings.Count == 0)
+            {
+                <div class="compact-empty">
+                    <strong>No meeting is scheduled.</strong>
+                    <span>Create an instant meeting when your team is ready.</span>
+                </div>
+            }
+            else
+            {
+                <div class="dashboard-list">
+                    @foreach (var meeting in UpcomingMeetings)
+                    {
+                        <button type="button" class="dashboard-list-row meeting-row" @key="meeting.MeetingId" @onclick="() => OpenMeeting(meeting)">
+                            <span class="meeting-date-box">
+                                <strong>@MeetingDay(meeting)</strong>
+                                <small>@MeetingMonth(meeting)</small>
+                            </span>
+                            <span class="dashboard-list-content">
+                                <strong>@meeting.Title</strong>
+                                <small>@MeetingMeta(meeting)</small>
+                            </span>
+                            <span class="status-chip">@meeting.Status</span>
+                        </button>
+                    }
+                </div>
+            }
+        </article>
+
+        <article class="panel team-status-card">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Team availability</p>
+                    <h2>Online now</h2>
+                </div>
+                <button type="button" @onclick='() => Navigation.NavigateTo("/contacts")'>All contacts</button>
+            </div>
+
+            @if (isLoading && OnlineContacts.Count == 0)
+            {
+                <div class="compact-empty">
+                    <strong>Loading presence…</strong>
+                    <span>Checking your team's availability.</span>
+                </div>
+            }
+            else if (OnlineContacts.Count == 0)
+            {
+                <div class="compact-empty">
+                    <strong>No online contact returned.</strong>
+                    <span>Presence will appear here as your team comes online.</span>
+                </div>
+            }
+            else
+            {
+                <div class="online-contact-grid">
+                    @foreach (var contact in OnlineContacts)
+                    {
+                        <button type="button" @key="contact.Extension" @onclick="() => OpenContactCall(contact)">
+                            <span class="contact-avatar">@Initials(DisplayContactName(contact))</span>
+                            <span>
+                                <strong>@DisplayContactName(contact)</strong>
+                                <small>Ext. @contact.Extension</small>
+                            </span>
+                            <i aria-label="Online"></i>
+                        </button>
+                    }
+                </div>
+            }
+        </article>
+    </section>
+}
+
+@code {
+    private WorkDeskDashboardDto workDeskDashboard = new();
+    private List<WorkTaskDto> tasks = [];
+    private List<ExtensionDto> contacts = [];
+    private List<SipCoreMeetingDto> meetings = [];
+    private List<MailAccountDto> mailAccounts = [];
+
+    private bool pageReady;
+    private bool initialLoadStarted;
+    private bool redirectScheduled;
+    private bool isLoading;
+    private string loadWarning = string.Empty;
+
+    private string DisplayName =>
+        string.IsNullOrWhiteSpace(State.Session.DisplayName)
+            ? $"Extension {State.Session.Extension}"
+            : State.Session.DisplayName;
+
+    private string RegistrationCss =>
+        SipPhone.RegistrationState.ToString().ToLowerInvariant();
+
+    private string Greeting => DateTime.Now.Hour switch
+    {
+        < 12 => "Good morning",
+        < 17 => "Good afternoon",
+        _ => "Good evening"
+    };
+
+    private int OpenTaskCount =>
+        workDeskDashboard.Pending +
+        workDeskDashboard.InProgress +
+        workDeskDashboard.OnHold;
+
+    private int MeetingCount => meetings.Count;
+
+    private int LiveMeetingCount =>
+        meetings.Count(meeting =>
+            string.Equals(meeting.Status, "Active", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(meeting.Status, "InProgress", StringComparison.OrdinalIgnoreCase));
+
+    private int ContactCount => contacts.Count;
+    private int OnlineContactCount => contacts.Count(contact => contact.IsOnline);
+    private int ConnectedMailAccounts => mailAccounts.Count(account => account.IsConnected);
+
+    private List<WorkTaskDto> PriorityTasks =>
+        tasks
+            .Where(task =>
+                !string.Equals(task.Status, "Completed", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(task.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(task =>
+                string.Equals(task.Priority, "High", StringComparison.OrdinalIgnoreCase))
+            .ThenBy(task => ParseDate(task.DueDate) ?? DateTime.MaxValue)
+            .Take(5)
+            .ToList();
+
+    private List<SipCoreMeetingDto> UpcomingMeetings =>
+        meetings
+            .Where(meeting =>
+                !string.Equals(meeting.Status, "Ended", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(meeting.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(meeting => ParseDate(meeting.StartDateTime) ?? DateTime.MaxValue)
+            .Take(4)
+            .ToList();
+
+    private List<ExtensionDto> OnlineContacts =>
+        contacts
+            .Where(contact =>
+                contact.IsOnline &&
+                !string.Equals(contact.Extension, State.Session.Extension, StringComparison.OrdinalIgnoreCase))
+            .Take(6)
+            .ToList();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        if (!State.IsAuthenticated)
+        {
+            if (!redirectScheduled)
+            {
+                redirectScheduled = true;
+                await Task.Yield();
+                Navigation.NavigateTo("/login", replace: true);
+            }
+
+            return;
+        }
+
+        pageReady = true;
+        await InvokeAsync(StateHasChanged);
+
+        if (!initialLoadStarted)
+        {
+            initialLoadStarted = true;
+            await RefreshAsync();
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (isLoading || !pageReady || !State.IsAuthenticated)
+        {
+            return;
+        }
+
+        isLoading = true;
+        loadWarning = string.Empty;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            var failures = new List<string>();
+            var companyId = State.Session.CompanyId;
+            var extension = State.Session.Extension;
+
+            if (companyId <= 0 || string.IsNullOrWhiteSpace(extension))
+            {
+                loadWarning = "Your company or extension information is incomplete.";
+                return;
+            }
+
+            var workDeskTask = LoadSectionAsync(
+                async () =>
+                {
+                    workDeskDashboard = await Api.GetWorkDeskDashboardAsync(companyId, extension);
+                    tasks = await Api.GetMyWorkTasksAsync(companyId, extension);
+                },
+                "WorkDesk",
+                failures);
+
+            var contactsTask = LoadSectionAsync(
+                async () =>
+                {
+                    contacts = await Api.GetExtensionsAsync(extension);
+                },
+                "contacts",
+                failures);
+
+            var meetingsTask = LoadSectionAsync(
+                async () =>
+                {
+                    var response = await Api.GetMeetingsAsync(companyId, extension);
+                    meetings = response.Meetings ?? [];
+                },
+                "meetings",
+                failures);
+
+            var emailTask = LoadSectionAsync(
+                async () =>
+                {
+                    mailAccounts = await Api.GetMailAccountsAsync(companyId, extension);
+                },
+                "business email",
+                failures);
+
+            await Task.WhenAll(workDeskTask, contactsTask, meetingsTask, emailTask);
+
+            if (failures.Count > 0)
+            {
+                loadWarning =
+                    "Some dashboard information could not be refreshed: " +
+                    string.Join(", ", failures.Distinct(StringComparer.OrdinalIgnoreCase)) +
+                    ".";
+            }
+        }
+        catch (Exception exception)
+        {
+            loadWarning = string.IsNullOrWhiteSpace(exception.Message)
+                ? "The dashboard could not be refreshed."
+                : exception.Message;
+        }
+        finally
+        {
+            isLoading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private static async Task LoadSectionAsync(
+        Func<Task> load,
+        string label,
+        ICollection<string> failures)
+    {
+        try
+        {
+            await load();
+        }
+        catch
+        {
+            failures.Add(label);
+        }
+    }
+
+    private void OpenTask(WorkTaskDto task)
+    {
+        if (string.IsNullOrWhiteSpace(task.TaskId))
+        {
+            Navigation.NavigateTo("/workdesk");
+            return;
+        }
+
+        Navigation.NavigateTo(
+            "/workdesk?taskId=" + Uri.EscapeDataString(task.TaskId));
+    }
+
+    private void OpenMeeting(SipCoreMeetingDto meeting)
+    {
+        if (string.IsNullOrWhiteSpace(meeting.MeetingId))
+        {
+            Navigation.NavigateTo("/meetings");
+            return;
+        }
+
+        Navigation.NavigateTo(
+            "/meetings?meetingId=" + Uri.EscapeDataString(meeting.MeetingId));
+    }
+
+    private void OpenContactCall(ExtensionDto contact)
+    {
+        if (string.IsNullOrWhiteSpace(contact.Extension))
+        {
+            return;
+        }
+
+        Navigation.NavigateTo(
+            "/calls?number=" + Uri.EscapeDataString(contact.Extension));
+    }
+
+    private static DateTime? ParseDate(string? value)
+    {
+        return DateTime.TryParse(value, out var parsed)
+            ? parsed
+            : null;
+    }
+
+    private static string PriorityCss(string? priority)
+    {
+        return string.IsNullOrWhiteSpace(priority)
+            ? "normal"
+            : priority.Trim().ToLowerInvariant();
+    }
+
+    private static string TaskMeta(WorkTaskDto task)
+    {
+        var due = ParseDate(task.DueDate);
+        var dueText = due.HasValue ? $"Due {due.Value:dd MMM}" : "No due date";
+        var priority = string.IsNullOrWhiteSpace(task.Priority) ? "Normal" : task.Priority;
+        var lead = string.IsNullOrWhiteSpace(task.TeamLeadExtension)
+            ? "Not assigned"
+            : task.TeamLeadExtension;
+
+        return $"{priority} priority • {dueText} • Lead {lead}";
+    }
+
+    private static string MeetingDay(SipCoreMeetingDto meeting)
+    {
+        return (ParseDate(meeting.StartDateTime) ?? ParseDate(meeting.CreatedAt))
+            ?.ToString("dd") ?? "--";
+    }
+
+    private static string MeetingMonth(SipCoreMeetingDto meeting)
+    {
+        return (ParseDate(meeting.StartDateTime) ?? ParseDate(meeting.CreatedAt))
+            ?.ToString("MMM") ?? "TBD";
+    }
+
+    private static string MeetingMeta(SipCoreMeetingDto meeting)
+    {
+        var date = ParseDate(meeting.StartDateTime);
+        var timing = date.HasValue
+            ? date.Value.ToString("ddd, dd MMM • h:mm tt")
+            : "Instant meeting";
+        var conferenceNumber = string.IsNullOrWhiteSpace(meeting.ConferenceNumber)
+            ? "Not assigned"
+            : meeting.ConferenceNumber;
+
+        return $"{timing} • Conference {conferenceNumber}";
+    }
+
+    private static string DisplayContactName(ExtensionDto contact)
+    {
+        return string.IsNullOrWhiteSpace(contact.Name)
+            ? $"Extension {contact.Extension}"
+            : contact.Name;
+    }
+
+    private static string Initials(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return "SC";
+        }
+
+        var parts = name.Split(
+            ' ',
+            StringSplitOptions.RemoveEmptyEntries |
+            StringSplitOptions.TrimEntries);
+
+        if (parts.Length == 0)
+        {
+            return "SC";
+        }
+
+        return string.Concat(
+            parts.Take(2).Select(part => char.ToUpperInvariant(part[0])));
+    }
+}

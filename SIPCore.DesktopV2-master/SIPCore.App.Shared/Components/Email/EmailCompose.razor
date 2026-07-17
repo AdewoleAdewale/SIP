@@ -1,0 +1,273 @@
+@using SIPCore.App.Shared.Models
+
+<section class="em-compose-shell">
+    <header class="panel em-compose-header">
+        <div>
+            <p class="eyebrow">@ModeLabel</p>
+            <h1>@ComposeTitle</h1>
+        </div>
+
+        <button type="button"
+                @onclick="OnCancel">
+            × Close
+        </button>
+    </header>
+
+    <article class="panel em-compose-card">
+        <div class="em-compose-account">
+            <label>From</label>
+
+            <select @bind="accountId">
+                @foreach (var account in Accounts)
+                {
+                    <option value="@account.Id">
+                        @account.EmailAddress
+                    </option>
+                }
+            </select>
+        </div>
+
+        @if (Mode is EmailComposeMode.New or EmailComposeMode.Forward)
+        {
+            <div class="em-recipient-row">
+                <label>To</label>
+                <input placeholder="recipient@company.com"
+                       @bind="to" />
+
+                <button type="button"
+                        @onclick="ToggleMoreRecipients">
+                    @(showMoreRecipients ? "Hide CC/BCC" : "CC/BCC")
+                </button>
+            </div>
+
+            @if (showMoreRecipients)
+            {
+                <div class="em-recipient-row">
+                    <label>CC</label>
+                    <input @bind="cc" />
+                    <span></span>
+                </div>
+
+                <div class="em-recipient-row">
+                    <label>BCC</label>
+                    <input @bind="bcc" />
+                    <span></span>
+                </div>
+            }
+        }
+        else
+        {
+            <div class="em-reply-context">
+                Replying to
+                <strong>
+                    @EmailRules.MessageSender(Source!)
+                </strong>
+                about
+                <strong>
+                    @EmailRules.MessageSubject(Source!)
+                </strong>
+            </div>
+        }
+
+        <div class="em-subject-row">
+            <label>Subject</label>
+            <input disabled="@(Mode is EmailComposeMode.Reply or EmailComposeMode.ReplyAll)"
+                   @bind="subject" />
+        </div>
+
+        <div class="em-editor-toolbar">
+            <button type="button" @onclick='() => WrapSelection("<strong>", "</strong>")'>
+                <strong>B</strong>
+            </button>
+
+            <button type="button" @onclick='() => WrapSelection("<em>", "</em>")'>
+                <em>I</em>
+            </button>
+
+            <button type="button" @onclick='() => WrapSelection("<u>", "</u>")'>
+                <u>U</u>
+            </button>
+
+            <span></span>
+            <small>HTML formatting is supported.</small>
+        </div>
+
+        <textarea class="em-compose-body"
+                  placeholder="Write your email…"
+                  @bind="body"
+                  @bind:event="oninput"></textarea>
+
+        <footer>
+            <button type="button"
+                    @onclick="OnCancel">
+                Cancel
+            </button>
+
+            @if (Mode == EmailComposeMode.New)
+            {
+                <button type="button"
+                        disabled="@(!CanSaveDraft)"
+                        @onclick="SaveDraft">
+                    Save draft
+                </button>
+            }
+
+            <button type="button"
+                    class="primary"
+                    disabled="@(!CanSend)"
+                    @onclick="Send">
+                @(IsSaving
+                    ? "Sending…"
+                    : SendButtonLabel)
+            </button>
+        </footer>
+    </article>
+</section>
+
+@code {
+    private long accountId;
+    private string to = "";
+    private string cc = "";
+    private string bcc = "";
+    private string subject = "";
+    private string body = "";
+    private bool showMoreRecipients;
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MailAccountDto> Accounts { get; set; } = [];
+
+    [Parameter]
+    public EmailComposeMode Mode { get; set; }
+
+    [Parameter]
+    public MailMessageDetailDto? Source { get; set; }
+
+    [Parameter]
+    public string InitialBody { get; set; } = "";
+
+    [Parameter]
+    public bool IsSaving { get; set; }
+
+    [Parameter] public EventCallback OnCancel { get; set; }
+    [Parameter] public EventCallback<EmailComposeRequest> OnSend { get; set; }
+    [Parameter] public EventCallback<EmailComposeRequest> OnSaveDraft { get; set; }
+
+    private string ModeLabel =>
+        Mode switch
+        {
+            EmailComposeMode.Reply => "Reply",
+            EmailComposeMode.ReplyAll => "Reply all",
+            EmailComposeMode.Forward => "Forward",
+            _ => "New email"
+        };
+
+    private string ComposeTitle =>
+        Mode == EmailComposeMode.New
+            ? "Compose message"
+            : $"{ModeLabel}: {EmailRules.MessageSubject(Source!)}";
+
+    private string SendButtonLabel =>
+        Mode switch
+        {
+            EmailComposeMode.Reply => "Send reply",
+            EmailComposeMode.ReplyAll => "Send reply all",
+            EmailComposeMode.Forward => "Forward message",
+            _ => "Send email"
+        };
+
+    private bool CanSend =>
+        !IsSaving &&
+        accountId > 0 &&
+        !string.IsNullOrWhiteSpace(body) &&
+        (Mode is EmailComposeMode.Reply or EmailComposeMode.ReplyAll
+         ||
+         EmailRules.ParseRecipients(to).Count > 0);
+
+    private bool CanSaveDraft =>
+        !IsSaving &&
+        accountId > 0 &&
+        (!string.IsNullOrWhiteSpace(subject) ||
+         !string.IsNullOrWhiteSpace(body));
+
+    protected override void OnParametersSet()
+    {
+        if (accountId == 0)
+        {
+            accountId =
+                Source?.MailAccountId > 0
+                    ? Source.MailAccountId
+                    : Accounts.FirstOrDefault(account => account.IsDefault)?.Id
+                      ?? Accounts.FirstOrDefault()?.Id
+                      ?? 0;
+        }
+
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            body = InitialBody;
+        }
+
+        if (Source is not null &&
+            string.IsNullOrWhiteSpace(subject))
+        {
+            subject =
+                Mode switch
+                {
+                    EmailComposeMode.Forward =>
+                        $"Fwd: {EmailRules.MessageSubject(Source)}",
+
+                    _ =>
+                        $"Re: {EmailRules.MessageSubject(Source)}"
+                };
+        }
+    }
+
+    private void ToggleMoreRecipients()
+    {
+        showMoreRecipients = !showMoreRecipients;
+    }
+
+    private void WrapSelection(
+        string opening,
+        string closing)
+    {
+        body += $"{opening}text{closing}";
+    }
+
+    private Task Send()
+    {
+        if (!CanSend)
+        {
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+
+        return OnSend.InvokeAsync(BuildRequest());
+    }
+
+    private Task SaveDraft()
+    {
+        if (!CanSaveDraft)
+        {
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+
+        return OnSaveDraft.InvokeAsync(BuildRequest());
+    }
+
+    private EmailComposeRequest BuildRequest() =>
+        new()
+        {
+            Mode = Mode,
+            AccountId = accountId,
+            SourceMessageId = Source?.Id ?? 0,
+            To = EmailRules.ParseRecipients(to),
+            Cc = EmailRules.ParseRecipients(cc),
+            Bcc = EmailRules.ParseRecipients(bcc),
+            Subject = subject.Trim(),
+            BodyHtml = body,
+            BodyText = StripHtml(body)
+        };
+
+    private static string StripHtml(string value) =>
+        System.Text.RegularExpressions.Regex
+            .Replace(value, "<.*?>", string.Empty);
+}

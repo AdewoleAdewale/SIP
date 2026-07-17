@@ -1,0 +1,951 @@
+@page "/workdesk"
+
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.JSInterop
+@using SIPCore.App.Shared.Components.WorkDesk
+@using SIPCore.App.Shared.Models
+
+@inject SipCoreApiClient Api
+@inject AppState State
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>WorkDesk | SIPCore</PageTitle>
+
+<div class="wd-page">
+    <header class="wd-toolbar">
+        <div>
+            <p class="eyebrow">SIPCore WorkDesk</p>
+            <h1>Tasks, approvals and team execution</h1>
+            <p>
+                Plan work, collaborate with your team, track progress and approve
+                completed tasks from one professional workspace.
+            </p>
+        </div>
+
+        <div class="wd-toolbar-actions">
+            <label class="wd-search">
+                <span>⌕</span>
+                <input type="search"
+                       placeholder="Search tasks"
+                       @bind="search"
+                       @bind:event="oninput" />
+            </label>
+
+            <button type="button"
+                    disabled="@loading"
+                    @onclick="LoadWorkspaceAsync">
+                @(loading ? "Refreshing…" : "Refresh")
+            </button>
+
+            <button type="button"
+                    class="primary"
+                    @onclick="OpenCreate">
+                ＋ Create task
+            </button>
+        </div>
+    </header>
+
+    @if (!string.IsNullOrWhiteSpace(error))
+    {
+        <div class="wd-alert error" role="alert">
+            <strong>WorkDesk error</strong>
+            <span>@error</span>
+            <button type="button" @onclick="ClearNotice">×</button>
+        </div>
+    }
+    else if (!string.IsNullOrWhiteSpace(notice))
+    {
+        <div class="wd-alert success" role="status">
+            <strong>WorkDesk</strong>
+            <span>@notice</span>
+            <button type="button" @onclick="ClearNotice">×</button>
+        </div>
+    }
+
+    @if (CurrentView is WorkDeskView.Overview or WorkDeskView.Tasks or WorkDeskView.Approvals or WorkDeskView.Team)
+    {
+        <nav class="wd-tabs" aria-label="WorkDesk sections">
+            <button type="button"
+                    class="@(CurrentView == WorkDeskView.Overview ? "active" : "")"
+                    @onclick="() => CurrentView = WorkDeskView.Overview">
+                Overview
+            </button>
+
+            <button type="button"
+                    class="@(CurrentView == WorkDeskView.Tasks ? "active" : "")"
+                    @onclick="() => CurrentView = WorkDeskView.Tasks">
+                My tasks <span>@tasks.Count</span>
+            </button>
+
+            <button type="button"
+                    class="@(CurrentView == WorkDeskView.Approvals ? "active" : "")"
+                    @onclick="() => CurrentView = WorkDeskView.Approvals">
+                Approvals <span>@PendingApprovals</span>
+            </button>
+
+            <button type="button"
+                    class="@(CurrentView == WorkDeskView.Team ? "active" : "")"
+                    @onclick="() => CurrentView = WorkDeskView.Team">
+                Team
+            </button>
+        </nav>
+    }
+
+    @if (loading && !ready)
+    {
+        <section class="panel wd-loading">
+            <div class="wd-spinner"></div>
+            <h2>Preparing WorkDesk</h2>
+            <p>Loading tasks, templates and team access.</p>
+        </section>
+    }
+    else
+    {
+        @switch (CurrentView)
+        {
+            case WorkDeskView.Overview:
+                <WorkDeskOverview Dashboard="dashboard"
+                                  Tasks="tasks"
+                                  PendingApprovals="PendingApprovals"
+                                  OnOpenTask="OpenTaskAsync"
+                                  OnNavigate="NavigateToView"
+                                  OnCreateTask="OpenCreate" />
+                break;
+
+            case WorkDeskView.Tasks:
+                <WorkDeskTaskList Tasks="tasks"
+                                  Contacts="contacts"
+                                  CurrentExtension="Extension"
+                                  Search="search"
+                                  OnOpenTask="OpenTaskAsync" />
+                break;
+
+            case WorkDeskView.Approvals:
+                <WorkDeskApprovals Tasks="ApprovalTasks"
+                                   CurrentExtension="Extension"
+                                   BusyTaskId="busyTask"
+                                   OnOpenTask="OpenTaskAsync"
+                                   OnDecision="HandleApprovalDecisionAsync" />
+                break;
+
+            case WorkDeskView.Team:
+                <WorkDeskTeam Contacts="WorkDeskContacts"
+                              OnCall="CallContact"
+                              OnMessage="MessageContact" />
+                break;
+
+            case WorkDeskView.Detail:
+                <WorkDeskTaskDetail Task="selectedTask"
+                                    Detail="detail"
+                                    Contacts="contacts"
+                                    CurrentExtension="Extension"
+                                    IsLoading="detailLoading"
+                                    IsBusy="IsSelectedTaskBusy"
+                                    IsDownloading="downloading"
+                                    IsUploading="uploadingAttachment"
+                                    OnBack="BackToTasks"
+                                    OnEdit="OpenEdit"
+                                    OnDiscussion="OpenDiscussion"
+                                    OnRefresh="RefreshDetailAsync"
+                                    OnStatusChange="HandleStatusChangeAsync"
+                                    OnApprovalDecision="HandleApprovalDecisionAsync"
+                                    OnChecklistChange="HandleChecklistChangeAsync"
+                                    OnUpload="HandleAttachmentUploadAsync"
+                                    OnOpenFile="OpenAttachmentAsync"
+                                    OnDownloadReport="DownloadReportAsync"
+                                    OnCall="CallExtension"
+                                    OnMessage="MessageExtension" />
+                break;
+
+            case WorkDeskView.Create:
+                <WorkDeskCreateTask Templates="templates"
+                                    Contacts="WorkDeskContacts"
+                                    CurrentExtension="Extension"
+                                    IsSaving="saving"
+                                    OnCancel="BackToTasks"
+                                    OnCreate="CreateTaskAsync" />
+                break;
+
+            case WorkDeskView.Edit:
+                <WorkDeskEditTask Task="selectedTask"
+                                  CurrentExtension="Extension"
+                                  IsSaving="saving"
+                                  OnCancel="BackToDetail"
+                                  OnSave="SaveTaskEditAsync" />
+                break;
+
+            case WorkDeskView.Discussion:
+                <WorkDeskDiscussion Task="selectedTask"
+                                    Detail="detail"
+                                    Contacts="contacts"
+                                    CurrentExtension="Extension"
+                                    IsSaving="saving"
+                                    IsUploadingAttachment="uploadingDiscussionAttachment"
+                                    OnBack="BackToDetail"
+                                    OnRefresh="RefreshDetailAsync"
+                                    OnPostComment="PostCommentAsync"
+                                    OnUploadAttachment="UploadDiscussionAttachmentAsync"
+                                    OnOpenAttachment="OpenDiscussionAttachmentAsync" />
+                break;
+        }
+    }
+</div>
+
+@code {
+    private WorkDeskDashboardDto dashboard = new();
+    private List<WorkTaskDto> tasks = [];
+    private List<ExtensionDto> contacts = [];
+    private List<WorkTaskTemplateDto> templates = [];
+    private List<WorkTaskCreatorDto> creators = [];
+
+    private WorkTaskDto? selectedTask;
+    private WorkTaskDetailResponse? detail;
+
+    private WorkDeskView CurrentView = WorkDeskView.Overview;
+
+    private bool loading;
+    private bool ready;
+    private bool detailLoading;
+    private bool saving;
+    private bool downloading;
+    private bool uploadingAttachment;
+    private bool uploadingDiscussionAttachment;
+
+    private string search = "";
+    private string notice = "";
+    private string error = "";
+    private string busyTask = "";
+
+    private string Extension => State.Session.Extension ?? "";
+
+    private int CompanyId =>
+        selectedTask?.CompanyId > 0
+            ? selectedTask.CompanyId
+            : State.Session.CompanyId;
+
+    private int PendingApprovals =>
+        tasks.Count(task => WorkDeskRules.CanApprove(task, Extension));
+
+    private IReadOnlyList<WorkTaskDto> ApprovalTasks =>
+        tasks
+            .Where(task =>
+                task.RequiresApproval &&
+                WorkDeskRules.IsSame(task.CreatedByExtension, Extension))
+            .OrderByDescending(task => WorkDeskRules.CanApprove(task, Extension))
+            .ThenByDescending(task => WorkDeskRules.ParseDate(task.UpdatedAt))
+            .ToList();
+
+    private IReadOnlyList<ExtensionDto> WorkDeskContacts =>
+        contacts
+            .Where(contact =>
+                contact.CanUseWorkDesk ||
+                WorkDeskRules.IsSame(contact.Extension, Extension))
+            .OrderBy(contact => contact.IsExternal)
+            .ThenBy(contact => contact.CompanyName)
+            .ThenBy(WorkDeskRules.ContactName)
+            .ToList();
+
+    private bool IsSelectedTaskBusy =>
+        selectedTask is not null &&
+        WorkDeskRules.IsSame(selectedTask.TaskId, busyTask);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        if (!State.IsAuthenticated)
+        {
+            Navigation.NavigateTo("/login", replace: true);
+            return;
+        }
+
+        await LoadWorkspaceAsync();
+    }
+
+    private async Task LoadWorkspaceAsync()
+    {
+        if (loading)
+        {
+            return;
+        }
+
+        loading = true;
+        error = "";
+
+        try
+        {
+            var dashboardTask =
+                Api.GetWorkDeskDashboardAsync(
+                    State.Session.CompanyId,
+                    Extension);
+
+            var tasksTask =
+                Api.GetMyWorkTasksAsync(
+                    State.Session.CompanyId,
+                    Extension);
+
+            var contactsTask =
+                Api.GetExtensionsAsync(Extension);
+
+            var templatesTask =
+                Api.GetWorkTaskTemplatesAsync(
+                    State.Session.CompanyId);
+
+            var creatorsTask =
+                Api.GetWorkTaskCreatorsAsync(
+                    State.Session.CompanyId);
+
+            await Task.WhenAll(
+                dashboardTask,
+                tasksTask,
+                contactsTask,
+                templatesTask,
+                creatorsTask);
+
+            dashboard = await dashboardTask;
+            tasks = await tasksTask;
+            contacts = await contactsTask;
+            templates = await templatesTask;
+            creators = await creatorsTask;
+
+            ready = true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private Task NavigateToView(WorkDeskView view)
+    {
+        CurrentView = view;
+        return Task.CompletedTask;
+    }
+
+    private void OpenCreate()
+    {
+        ClearNotice();
+        CurrentView = WorkDeskView.Create;
+    }
+
+    private async Task OpenTaskAsync(WorkTaskDto task)
+    {
+        selectedTask = task;
+        detail = null;
+        CurrentView = WorkDeskView.Detail;
+        await RefreshDetailAsync();
+    }
+
+    private async Task RefreshDetailAsync()
+    {
+        if (selectedTask is null || detailLoading)
+        {
+            return;
+        }
+
+        detailLoading = true;
+        error = "";
+
+        try
+        {
+            detail =
+                await Api.GetWorkTaskAsync(
+                    CompanyId,
+                    selectedTask.TaskId,
+                    Extension);
+
+            selectedTask = detail.Task;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            detailLoading = false;
+        }
+    }
+
+    private void OpenEdit()
+    {
+        if (selectedTask is null ||
+            !WorkDeskRules.IsCreator(selectedTask, Extension))
+        {
+            return;
+        }
+
+        CurrentView = WorkDeskView.Edit;
+    }
+
+    private void OpenDiscussion()
+    {
+        if (selectedTask is null)
+        {
+            return;
+        }
+
+        CurrentView = WorkDeskView.Discussion;
+    }
+
+    private void BackToTasks()
+    {
+        CurrentView = WorkDeskView.Tasks;
+    }
+
+    private void BackToDetail()
+    {
+        CurrentView = WorkDeskView.Detail;
+    }
+
+    private async Task CreateTaskAsync(CreateWorkTaskRequest request)
+    {
+        if (saving)
+        {
+            return;
+        }
+
+        saving = true;
+        ClearNotice();
+
+        try
+        {
+            var created =
+                await Api.CreateWorkTaskAsync(
+                    State.Session.CompanyId,
+                    request);
+
+            await LoadWorkspaceAsync();
+            notice = "Task created successfully.";
+            await OpenTaskAsync(created);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task SaveTaskEditAsync(UpdateWorkTaskRequest request)
+    {
+        if (selectedTask is null || saving)
+        {
+            return;
+        }
+
+        saving = true;
+        ClearNotice();
+
+        try
+        {
+            selectedTask =
+                await Api.UpdateWorkTaskAsync(
+                    CompanyId,
+                    selectedTask.TaskId,
+                    request);
+
+            await RefreshDetailAsync();
+            await LoadWorkspaceAsync();
+
+            notice = "Task updated successfully.";
+            CurrentView = WorkDeskView.Detail;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task HandleStatusChangeAsync(WorkDeskStatusChange args)
+    {
+        if (selectedTask is null)
+        {
+            return;
+        }
+
+        busyTask = selectedTask.TaskId;
+        ClearNotice();
+
+        try
+        {
+            await Api.UpdateWorkTaskStatusAsync(
+                CompanyId,
+                selectedTask.TaskId,
+                new UpdateWorkTaskStatusRequest
+                {
+                    ExtensionNumber = Extension,
+                    Status = args.Status
+                });
+
+            await RefreshDetailAsync();
+            await LoadWorkspaceAsync();
+
+            notice = $"Task updated to {args.Status}.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busyTask = "";
+        }
+    }
+
+    private async Task HandleApprovalDecisionAsync(
+        WorkDeskApprovalDecision args)
+    {
+        busyTask = args.Task.TaskId;
+        ClearNotice();
+
+        try
+        {
+            await Api.ApproveWorkTaskAsync(
+                args.Task.CompanyId > 0
+                    ? args.Task.CompanyId
+                    : State.Session.CompanyId,
+                args.Task.TaskId,
+                new ApproveTaskRequest
+                {
+                    ActorExtension = Extension,
+                    Approved = args.Approved,
+                    Note = args.Approved
+                        ? "Approved from SIPCore Desktop."
+                        : "Rejected from SIPCore Desktop."
+                });
+
+            await LoadWorkspaceAsync();
+
+            if (selectedTask?.TaskId == args.Task.TaskId)
+            {
+                await RefreshDetailAsync();
+            }
+
+            notice = args.Approved
+                ? "Task approved."
+                : "Task rejected.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busyTask = "";
+        }
+    }
+
+    private async Task HandleChecklistChangeAsync(
+        WorkDeskChecklistChange args)
+    {
+        if (selectedTask is null)
+        {
+            return;
+        }
+
+        ClearNotice();
+
+        try
+        {
+            await Api.CompleteChecklistItemAsync(
+                CompanyId,
+                selectedTask.TaskId,
+                args.Item.ChecklistItemId,
+                new CompleteChecklistItemRequest
+                {
+                    ActorExtension = Extension,
+                    IsCompleted = args.IsCompleted
+                });
+
+            await RefreshDetailAsync();
+            notice = "Checklist updated.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private async Task HandleAttachmentUploadAsync(IBrowserFile file)
+    {
+        if (selectedTask is null || uploadingAttachment)
+        {
+            return;
+        }
+
+        uploadingAttachment = true;
+        ClearNotice();
+
+        try
+        {
+            var upload =
+                await Api.UploadWorkTaskAttachmentAsync(
+                    CompanyId,
+                    selectedTask.TaskId,
+                    Extension,
+                    file);
+
+            if (!upload.Success ||
+                upload.Attachment is null)
+            {
+                throw new InvalidOperationException(
+                    "The middleware did not return the uploaded attachment.");
+            }
+
+            upload.Attachment.FileUrl =
+                ResolveMiddlewareUrl(
+                    upload.Attachment.FileUrl);
+
+            await RefreshDetailAsync();
+            await LoadWorkspaceAsync();
+
+            notice = "Attachment uploaded successfully.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            uploadingAttachment = false;
+        }
+    }
+
+    private async Task UploadDiscussionAttachmentAsync(
+        IBrowserFile file)
+    {
+        if (selectedTask is null)
+        {
+            throw new InvalidOperationException(
+                "Open a task before uploading an attachment.");
+        }
+
+        if (uploadingDiscussionAttachment)
+        {
+            return;
+        }
+
+        uploadingDiscussionAttachment =
+            true;
+
+        ClearNotice();
+
+        try
+        {
+            const long maximumAttachmentSize =
+                50L * 1024L * 1024L;
+
+            if (file.Size <= 0)
+            {
+                throw new InvalidOperationException(
+                    "The selected attachment is empty.");
+            }
+
+            if (file.Size > maximumAttachmentSize)
+            {
+                throw new InvalidOperationException(
+                    "Attachments cannot exceed 50 MB.");
+            }
+
+            var upload =
+                await Api.UploadWorkTaskAttachmentAsync(
+                    CompanyId,
+                    selectedTask.TaskId,
+                    Extension,
+                    file,
+                    maximumAttachmentSize);
+
+            if (!upload.Success ||
+                upload.Attachment is null)
+            {
+                throw new InvalidOperationException(
+                    "The middleware did not return the uploaded attachment.");
+            }
+
+            var attachment =
+                upload.Attachment;
+
+            attachment.FileUrl =
+                ResolveMiddlewareUrl(
+                    attachment.FileUrl);
+
+            if (string.IsNullOrWhiteSpace(
+                attachment.FileUrl))
+            {
+                throw new InvalidOperationException(
+                    "The middleware uploaded the file but did not return a valid URL.");
+            }
+
+            /*
+             * The upload endpoint stores the physical file. This additional
+             * comment makes the attachment visible inside the discussion.
+             */
+            await Api.AddWorkTaskCommentAsync(
+                CompanyId,
+                selectedTask.TaskId,
+                new AddWorkTaskCommentRequest
+                {
+                    ExtensionNumber =
+                        Extension,
+
+                    Body =
+                        BuildDiscussionAttachmentBody(
+                            attachment),
+
+                    ParentCommentId =
+                        null
+                });
+
+            await RefreshDetailAsync();
+
+            notice =
+                $"Attachment {attachment.FileName} added to the discussion.";
+        }
+        catch (Exception ex)
+        {
+            error =
+                ex.Message;
+
+            /*
+             * Re-throw so the child composer keeps the selected file and
+             * allows the user to retry instead of silently clearing it.
+             */
+            throw;
+        }
+        finally
+        {
+            uploadingDiscussionAttachment =
+                false;
+
+            await InvokeAsync(
+                StateHasChanged);
+        }
+    }
+
+    private async Task OpenDiscussionAttachmentAsync(
+        string fileUrl)
+    {
+        var resolvedUrl =
+            ResolveMiddlewareUrl(
+                fileUrl);
+
+        if (string.IsNullOrWhiteSpace(
+            resolvedUrl))
+        {
+            error =
+                "The attachment URL is not available.";
+
+            return;
+        }
+
+        await JS.InvokeVoidAsync(
+            "sipcoreWorkDesk.openUrl",
+            resolvedUrl);
+    }
+
+    private static string BuildDiscussionAttachmentBody(
+        WorkTaskAttachmentDto attachment)
+    {
+        return string.Join(
+            "|",
+            "SIPCORE_WORKDESK_ATTACHMENT",
+            SanitizeAttachmentProtocolValue(
+                attachment.FileUrl),
+            SanitizeAttachmentProtocolValue(
+                attachment.FileName),
+            SanitizeAttachmentProtocolValue(
+                attachment.FileType),
+            Math.Max(
+                0,
+                attachment.FileSize)
+                .ToString());
+    }
+
+    private static string SanitizeAttachmentProtocolValue(
+        string? value)
+    {
+        return (value ?? string.Empty)
+            .Replace("|", "_")
+            .Replace("\r", string.Empty)
+            .Replace("\n", string.Empty)
+            .Trim();
+    }
+
+    private static string ResolveMiddlewareUrl(
+        string? fileUrl)
+    {
+        var value =
+            fileUrl?.Trim()
+            ?? string.Empty;
+
+        if (string.IsNullOrWhiteSpace(
+            value))
+        {
+            return string.Empty;
+        }
+
+        if (Uri.TryCreate(
+                value,
+                UriKind.Absolute,
+                out var absoluteUri))
+        {
+            return absoluteUri.ToString();
+        }
+
+        const string middlewareBaseUrl =
+            "https://softworks-us.org/";
+
+        return new Uri(
+            new Uri(
+                middlewareBaseUrl,
+                UriKind.Absolute),
+            value.TrimStart('/'))
+            .ToString();
+    }
+
+
+
+    private async Task PostCommentAsync(
+        WorkDeskCommentRequest args)
+    {
+        if (selectedTask is null || saving)
+        {
+            return;
+        }
+
+        saving = true;
+        ClearNotice();
+
+        try
+        {
+            await Api.AddWorkTaskCommentAsync(
+                CompanyId,
+                selectedTask.TaskId,
+                new AddWorkTaskCommentRequest
+                {
+                    ExtensionNumber = Extension,
+                    Body = args.Body,
+                    ParentCommentId = args.ParentCommentId
+                });
+
+            await RefreshDetailAsync();
+
+            notice = "Comment posted.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task DownloadReportAsync()
+    {
+        if (selectedTask is null || downloading)
+        {
+            return;
+        }
+
+        downloading = true;
+        ClearNotice();
+
+        try
+        {
+            var bytes =
+                await Api.DownloadSingleTaskReportPdfAsync(
+                    CompanyId,
+                    selectedTask.TaskId,
+                    Extension);
+
+            await JS.InvokeVoidAsync(
+                "sipcoreWorkDesk.downloadBase64",
+                $"SIPCore-Task-{selectedTask.TaskId}.pdf",
+                "application/pdf",
+                Convert.ToBase64String(bytes));
+
+            notice = "Report downloaded.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            downloading = false;
+        }
+    }
+
+    private async Task OpenAttachmentAsync(
+        WorkTaskAttachmentDto attachment)
+    {
+        var resolvedUrl =
+            ResolveMiddlewareUrl(
+                attachment.FileUrl);
+
+        if (string.IsNullOrWhiteSpace(
+            resolvedUrl))
+        {
+            error =
+                "The attachment URL is not available.";
+
+            return;
+        }
+
+        await JS.InvokeVoidAsync(
+            "sipcoreWorkDesk.openUrl",
+            resolvedUrl);
+    }
+
+
+    private void CallContact(ExtensionDto contact)
+    {
+        CallExtension(contact.Extension);
+    }
+
+    private void MessageContact(ExtensionDto contact)
+    {
+        MessageExtension(contact.Extension);
+    }
+
+    private void CallExtension(string extension)
+    {
+        if (!string.IsNullOrWhiteSpace(extension))
+        {
+            Navigation.NavigateTo(
+                $"/calls?number={Uri.EscapeDataString(extension)}");
+        }
+    }
+
+    private void MessageExtension(string extension)
+    {
+        if (!string.IsNullOrWhiteSpace(extension))
+        {
+            Navigation.NavigateTo(
+                $"/messages?extension={Uri.EscapeDataString(extension)}");
+        }
+    }
+
+    private void ClearNotice()
+    {
+        notice = "";
+        error = "";
+    }
+}

@@ -1,0 +1,336 @@
+@using SIPCore.App.Shared.Models
+
+@if (Message is null)
+{
+    <section class="panel em-empty">
+        <span>✉</span>
+        <h3>Message unavailable</h3>
+        <p>Return to the mailbox and select an email.</p>
+    </section>
+}
+else
+{
+    <section class="em-detail-shell">
+        <header class="panel em-detail-toolbar">
+            <div class="em-detail-leading">
+                <button type="button"
+                        class="em-back"
+                        @onclick="OnBack">
+                    ←
+                </button>
+
+                <div>
+                    <p class="eyebrow">Email message</p>
+                    <h1>@EmailRules.MessageSubject(Message)</h1>
+                </div>
+            </div>
+
+            <div class="em-detail-actions">
+                <button type="button" @onclick="OnReply">
+                    ↩ Reply
+                </button>
+
+                <button type="button" @onclick="OnReplyAll">
+                    ↩ Reply all
+                </button>
+
+                <button type="button" @onclick="OnForward">
+                    → Forward
+                </button>
+
+                <button type="button"
+                        class="@(Message.IsStarred ? "active" : "")"
+                        @onclick="OnToggleStar">
+                    @(Message.IsStarred ? "★ Starred" : "☆ Star")
+                </button>
+            </div>
+        </header>
+
+        <div class="em-detail-grid">
+            <main class="em-detail-main">
+                <article class="panel em-message-detail-card">
+                    <header>
+                        <span class="em-sender-avatar large">
+                            @EmailRules.Initials(
+                                EmailRules.MessageSender(Message))
+                        </span>
+
+                        <div>
+                            <strong>
+                                @EmailRules.MessageSender(Message)
+                            </strong>
+
+                            <small>
+                                &lt;@Message.FromEmail&gt;
+                            </small>
+
+                            <span>
+                                To:
+                                @string.Join(", ", Message.To)
+                            </span>
+                        </div>
+
+                        <time>
+                            @EmailRules.MessageDate(Message)
+                        </time>
+                    </header>
+
+                    <div class="em-message-body">
+                        @if (!string.IsNullOrWhiteSpace(Message.BodyHtml))
+                        {
+                            @((MarkupString)Message.BodyHtml)
+                        }
+                        else
+                        {
+                            <p>@Message.BodyText</p>
+                        }
+                    </div>
+
+                    @if (Message.Attachments.Count > 0)
+                    {
+                        <section class="em-attachment-section">
+                            <h3>Attachments</h3>
+
+                            <div class="em-attachment-grid">
+                                @foreach (var attachment in Message.Attachments)
+                                {
+                                    <button type="button"
+                                            @onclick="() => OnDownloadAttachment.InvokeAsync(attachment)">
+                                        <span>📄</span>
+
+                                        <span>
+                                            <strong>@attachment.FileName</strong>
+                                            <small>
+                                                @EmailRules.FileSize(attachment.SizeBytes)
+                                            </small>
+                                        </span>
+
+                                        <i>⇩</i>
+                                    </button>
+                                }
+                            </div>
+                        </section>
+                    }
+                </article>
+
+                @if (Thread.Count > 1)
+                {
+                    <article class="panel em-thread-card">
+                        <div class="em-section-header">
+                            <div>
+                                <p class="eyebrow">Conversation</p>
+                                <h2>@Thread.Count messages in this thread</h2>
+                            </div>
+                        </div>
+
+                        @foreach (var item in Thread.OrderBy(mail =>
+                            EmailRules.ParseDate(mail.ReceivedAtUtc)
+                            ?? EmailRules.ParseDate(mail.ReceivedAt)))
+                        {
+                            <details class="em-thread-item"
+                                     open="@(item.Id == Message.Id)">
+                                <summary>
+                                    <span class="em-sender-avatar">
+                                        @EmailRules.Initials(
+                                            EmailRules.MessageSender(item))
+                                    </span>
+
+                                    <span>
+                                        <strong>
+                                            @EmailRules.MessageSender(item)
+                                        </strong>
+                                        <small>
+                                            @EmailRules.MessageSubject(item)
+                                        </small>
+                                    </span>
+
+                                    <time>
+                                        @EmailRules.MessageDate(item)
+                                    </time>
+                                </summary>
+
+                                <div>
+                                    @if (!string.IsNullOrWhiteSpace(item.BodyHtml))
+                                    {
+                                        @((MarkupString)item.BodyHtml)
+                                    }
+                                    else
+                                    {
+                                        <p>@item.BodyText</p>
+                                    }
+                                </div>
+                            </details>
+                        }
+                    </article>
+                }
+            </main>
+
+            <aside class="em-detail-side">
+                <article class="panel em-ai-card">
+                    <header>
+                        <span>✦</span>
+
+                        <div>
+                            <p class="eyebrow">SIPCore AI</p>
+                            <h2>Conversation intelligence</h2>
+                        </div>
+                    </header>
+
+                    @if (AiResult is null)
+                    {
+                        <p>
+                            Summarize this email thread, identify action items,
+                            detect meetings and prepare a suggested response.
+                        </p>
+
+                        <button type="button"
+                                class="primary"
+                                disabled="@IsAiBusy"
+                                @onclick="OnAnalyze">
+                            @(IsAiBusy
+                                ? "Analyzing…"
+                                : "Analyze conversation")
+                        </button>
+                    }
+                    else
+                    {
+                        <div class="em-ai-result">
+                            <section>
+                                <small>Summary</small>
+                                <p>@AiResult.Summary</p>
+                            </section>
+
+                            @if (AiResult.ActionItems.Count > 0)
+                            {
+                                <section>
+                                    <small>Action items</small>
+                                    <ul>
+                                        @foreach (var item in AiResult.ActionItems)
+                                        {
+                                            <li>@item</li>
+                                        }
+                                    </ul>
+                                </section>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(AiResult.SuggestedReply))
+                            {
+                                <section>
+                                    <small>Suggested reply</small>
+                                    <p>@AiResult.SuggestedReply</p>
+                                </section>
+                            }
+
+                            @if (AiResult.MeetingDetected)
+                            {
+                                <section class="em-meeting-detected">
+                                    <small>Meeting detected</small>
+                                    <strong>@AiResult.MeetingTitle</strong>
+                                    <span>@AiResult.MeetingTime</span>
+                                </section>
+                            }
+                        </div>
+                    }
+                </article>
+
+                <article class="panel em-actions-card">
+                    <h2>Message actions</h2>
+
+                    <button type="button"
+                            @onclick="OnToggleRead">
+                        @(Message.IsRead
+                            ? "Mark as unread"
+                            : "Mark as read")
+                    </button>
+
+                    <button type="button"
+                            @onclick="OnCreateTask">
+                        ▦ Convert to WorkDesk task
+                    </button>
+
+                    <label>
+                        <span>Move to folder</span>
+                        <select @onchange="MoveChanged">
+                            <option value="">Choose folder</option>
+                            @foreach (var folder in Folders)
+                            {
+                                <option value="@folder.Id">
+                                    @folder.Name
+                                </option>
+                            }
+                        </select>
+                    </label>
+
+                    <label>
+                        <span>Copy to folder</span>
+                        <select @onchange="CopyChanged">
+                            <option value="">Choose folder</option>
+                            @foreach (var folder in Folders)
+                            {
+                                <option value="@folder.Id">
+                                    @folder.Name
+                                </option>
+                            }
+                        </select>
+                    </label>
+
+                    <button type="button"
+                            class="danger"
+                            disabled="@IsBusy"
+                            @onclick="OnDelete">
+                        Delete message
+                    </button>
+                </article>
+            </aside>
+        </div>
+    </section>
+}
+
+@code {
+    [Parameter]
+    public MailMessageDetailDto? Message { get; set; }
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MailMessageDetailDto> Thread { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MailFolderDto> Folders { get; set; } = [];
+
+    [Parameter]
+    public EmailAiAnalyzeResponse? AiResult { get; set; }
+
+    [Parameter]
+    public bool IsBusy { get; set; }
+
+    [Parameter]
+    public bool IsAiBusy { get; set; }
+
+    [Parameter] public EventCallback OnBack { get; set; }
+    [Parameter] public EventCallback OnReply { get; set; }
+    [Parameter] public EventCallback OnReplyAll { get; set; }
+    [Parameter] public EventCallback OnForward { get; set; }
+    [Parameter] public EventCallback OnToggleRead { get; set; }
+    [Parameter] public EventCallback OnToggleStar { get; set; }
+    [Parameter] public EventCallback OnDelete { get; set; }
+    [Parameter] public EventCallback<long> OnMove { get; set; }
+    [Parameter] public EventCallback<long> OnCopy { get; set; }
+    [Parameter] public EventCallback<MailAttachmentDto> OnDownloadAttachment { get; set; }
+    [Parameter] public EventCallback OnAnalyze { get; set; }
+    [Parameter] public EventCallback OnCreateTask { get; set; }
+
+    private async Task MoveChanged(ChangeEventArgs args)
+    {
+        if (long.TryParse(args.Value?.ToString(), out var folderId))
+        {
+            await OnMove.InvokeAsync(folderId);
+        }
+    }
+
+    private async Task CopyChanged(ChangeEventArgs args)
+    {
+        if (long.TryParse(args.Value?.ToString(), out var folderId))
+        {
+            await OnCopy.InvokeAsync(folderId);
+        }
+    }
+}

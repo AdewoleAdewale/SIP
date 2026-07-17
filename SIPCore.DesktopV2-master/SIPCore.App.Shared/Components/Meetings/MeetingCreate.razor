@@ -1,0 +1,382 @@
+@using SIPCore.App.Shared.Models
+
+<section class="mt-form-shell">
+    <header class="panel mt-form-header">
+        <button type="button"
+                class="mt-back"
+                @onclick="OnCancel">
+            ←
+        </button>
+
+        <div>
+            <p class="eyebrow">New conference room</p>
+            <h1>Create a SIPCore meeting</h1>
+            <p>
+                Configure the meeting, invite participants and choose whether
+                it should begin immediately or at a scheduled time.
+            </p>
+        </div>
+    </header>
+
+    <div class="mt-form-grid">
+        <main>
+            <article class="panel mt-form-card">
+                <div class="mt-section-heading">
+                    <div>
+                        <p class="eyebrow">Meeting information</p>
+                        <h2>Purpose and schedule</h2>
+                    </div>
+                </div>
+
+                <label>Meeting title</label>
+                <input placeholder="e.g. Weekly operations review"
+                       @bind="title" />
+
+                <label>Description</label>
+                <textarea rows="5"
+                          placeholder="Describe the purpose, agenda or expected outcome."
+                          @bind="description"></textarea>
+
+                <div class="mt-option-grid">
+                    <label class="mt-option-card @(isInstant ? "selected" : "")">
+                        <input type="radio"
+                               name="meeting-type"
+                               value="instant"
+                               checked="@isInstant"
+                               @onchange="() => SetInstant(true)" />
+
+                        <span>
+                            <strong>Start immediately</strong>
+                            <small>
+                                The conference room becomes available after creation.
+                            </small>
+                        </span>
+                    </label>
+
+                    <label class="mt-option-card @(!isInstant ? "selected" : "")">
+                        <input type="radio"
+                               name="meeting-type"
+                               value="scheduled"
+                               checked="@(!isInstant)"
+                               @onchange="() => SetInstant(false)" />
+
+                        <span>
+                            <strong>Schedule for later</strong>
+                            <small>
+                                Choose a planned start and optional end time.
+                            </small>
+                        </span>
+                    </label>
+                </div>
+
+                @if (!isInstant)
+                {
+                    <div class="mt-form-two">
+                        <div>
+                            <label>Start date and time</label>
+                            <input type="datetime-local"
+                                   @bind="startDateTime" />
+                        </div>
+
+                        <div>
+                            <label>End date and time</label>
+                            <input type="datetime-local"
+                                   @bind="endDateTime" />
+                        </div>
+                    </div>
+                }
+
+                <div class="mt-form-two">
+                    <div>
+                        <label>Maximum members</label>
+                        <input type="number"
+                               min="0"
+                               max="500"
+                               placeholder="0 = system default"
+                               @bind="maxMembers" />
+                    </div>
+
+                    <div class="mt-setting-stack">
+                        <label class="mt-toggle-row">
+                            <input type="checkbox"
+                                   @bind="isRecorded" />
+
+                            <span>
+                                <strong>Record meeting</strong>
+                                <small>Enable conference recording.</small>
+                            </span>
+                        </label>
+                    </div>
+                </div>
+
+                <label class="mt-toggle-row">
+                    <input type="checkbox"
+                           @bind="autoDeleteAfterEnd" />
+
+                    <span>
+                        <strong>Delete conference after ending</strong>
+                        <small>
+                            Remove the temporary conference room after the session ends.
+                        </small>
+                    </span>
+                </label>
+            </article>
+        </main>
+
+        <aside>
+            <article class="panel mt-form-card mt-participant-panel">
+                <div class="mt-section-heading">
+                    <div>
+                        <p class="eyebrow">Participants</p>
+                        <h2>Invite colleagues</h2>
+                    </div>
+
+                    <span class="mt-selected-count">
+                        @selectedParticipants.Count selected
+                    </span>
+                </div>
+
+                <label class="mt-participant-search">
+                    <span>⌕</span>
+
+                    <input type="search"
+                           placeholder="Search name or extension"
+                           @bind="participantSearch"
+                           @bind:event="oninput" />
+                </label>
+
+                @if (FilteredContacts.Count == 0)
+                {
+                    <div class="mt-empty compact">
+                        <span>◎</span>
+                        <h3>No participants found</h3>
+                        <p>Try another name or extension.</p>
+                    </div>
+                }
+                else
+                {
+                    <div class="mt-participant-list">
+                        @foreach (var contact in FilteredContacts)
+                        {
+                            <label>
+                                <span class="mt-contact-avatar">
+                                    @MeetingRules.Initials(
+                                        MeetingRules.ContactName(contact))
+                                </span>
+
+                                <span>
+                                    <strong>
+                                        @MeetingRules.ContactName(contact)
+                                    </strong>
+
+                                    <small>
+                                        Ext. @contact.Extension
+                                        @if (!string.IsNullOrWhiteSpace(contact.CompanyName))
+                                        {
+                                            <text> • @contact.CompanyName</text>
+                                        }
+                                    </small>
+                                </span>
+
+                                <input type="checkbox"
+                                       checked="@IsSelected(contact.Extension)"
+                                       @onchange="args => ToggleParticipant(contact.Extension, args)" />
+                            </label>
+                        }
+                    </div>
+                }
+            </article>
+
+            <div class="mt-form-actions">
+                <button type="button"
+                        @onclick="OnCancel">
+                    Cancel
+                </button>
+
+                <button type="button"
+                        class="primary"
+                        disabled="@(!CanCreate)"
+                        @onclick="Submit">
+                    @(IsSaving
+                        ? "Creating meeting…"
+                        : "Create meeting")
+                </button>
+            </div>
+        </aside>
+    </div>
+</section>
+
+@code {
+    private string title = "";
+    private string description = "";
+    private string participantSearch = "";
+
+    private bool isInstant = true;
+    private bool isRecorded;
+    private bool autoDeleteAfterEnd = true;
+
+    private DateTime? startDateTime;
+    private DateTime? endDateTime;
+
+    private int maxMembers;
+
+    private HashSet<string> selectedParticipants =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ExtensionDto> Contacts { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string CurrentExtension { get; set; } = "";
+
+    [Parameter]
+    public bool IsSaving { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    [Parameter]
+    public EventCallback<CreateMeetingRequest> OnCreate { get; set; }
+
+    private bool CanCreate =>
+        !IsSaving &&
+        (!isInstant
+            ? startDateTime.HasValue
+            : true) &&
+        (!startDateTime.HasValue ||
+         !endDateTime.HasValue ||
+         endDateTime > startDateTime);
+
+    private IReadOnlyList<ExtensionDto> FilteredContacts =>
+        Contacts
+            .Where(contact =>
+                !MeetingRules.IsSame(
+                    contact.Extension,
+                    CurrentExtension))
+            .Where(MatchesParticipantSearch)
+            .OrderByDescending(contact => contact.IsOnline)
+            .ThenBy(MeetingRules.ContactName)
+            .ToList();
+
+    private void SetInstant(bool value)
+    {
+        isInstant = value;
+
+        if (value)
+        {
+            startDateTime = null;
+            endDateTime = null;
+        }
+        else if (!startDateTime.HasValue)
+        {
+            startDateTime =
+                DateTime.Now.AddMinutes(30);
+
+            endDateTime =
+                DateTime.Now.AddHours(1);
+        }
+    }
+
+    private bool MatchesParticipantSearch(
+        ExtensionDto contact)
+    {
+        if (string.IsNullOrWhiteSpace(
+            participantSearch))
+        {
+            return true;
+        }
+
+        var value =
+            participantSearch.Trim();
+
+        return MeetingRules.ContactName(contact)
+                   .Contains(
+                       value,
+                       StringComparison.OrdinalIgnoreCase)
+               ||
+               contact.Extension.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               contact.CompanyName.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsSelected(
+        string extension) =>
+        selectedParticipants.Contains(
+            extension);
+
+    private void ToggleParticipant(
+        string extension,
+        ChangeEventArgs args)
+    {
+        var selected =
+            args.Value is bool value &&
+            value;
+
+        if (selected)
+        {
+            selectedParticipants.Add(
+                extension);
+        }
+        else
+        {
+            selectedParticipants.Remove(
+                extension);
+        }
+    }
+
+    private Task Submit()
+    {
+        if (!CanCreate)
+        {
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+
+        var request =
+            new CreateMeetingRequest
+            {
+                Title =
+                    string.IsNullOrWhiteSpace(title)
+                        ? "SIPCore Meeting"
+                        : title.Trim(),
+
+                Description =
+                    description.Trim(),
+
+                CreatedByExtension =
+                    CurrentExtension,
+
+                ParticipantExtensions =
+                    selectedParticipants
+                        .OrderBy(value => value)
+                        .ToList(),
+
+                StartDateTime =
+                    isInstant
+                        ? null
+                        : startDateTime?.ToString("O"),
+
+                EndDateTime =
+                    isInstant
+                        ? null
+                        : endDateTime?.ToString("O"),
+
+                IsInstant =
+                    isInstant,
+
+                IsRecorded =
+                    isRecorded,
+
+                AutoDeleteAfterEnd =
+                    autoDeleteAfterEnd,
+
+                MaxMembers =
+                    Math.Max(0, maxMembers)
+            };
+
+        return OnCreate.InvokeAsync(request);
+    }
+}

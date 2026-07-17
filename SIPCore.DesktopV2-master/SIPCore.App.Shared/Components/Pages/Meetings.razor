@@ -1,0 +1,642 @@
+@page "/meetings"
+
+@using SIPCore.App.Shared.Components.Meetings
+@using SIPCore.App.Shared.Models
+
+@inject SipCoreApiClient Api
+@inject AppState State
+@inject NavigationManager Navigation
+
+<PageTitle>Meetings | SIPCore</PageTitle>
+
+<div class="mt-page">
+    <header class="mt-toolbar">
+        <div>
+            <p class="eyebrow">SIPCore Meetings</p>
+            <h1>Secure voice meetings for your organisation</h1>
+            <p>
+                Create and manage SIPCore conference rooms, invite colleagues,
+                control live sessions and join meetings from your desktop.
+            </p>
+        </div>
+
+        <div class="mt-toolbar-actions">
+            @if (CurrentView == MeetingView.Home)
+            {
+                <label class="mt-search">
+                    <span aria-hidden="true">⌕</span>
+
+                    <input type="search"
+                           placeholder="Search title, conference or host"
+                           @bind="search"
+                           @bind:event="oninput" />
+
+                    @if (!string.IsNullOrWhiteSpace(search))
+                    {
+                        <button type="button"
+                                title="Clear search"
+                                @onclick="ClearSearch">
+                            ×
+                        </button>
+                    }
+                </label>
+
+                <button type="button"
+                        disabled="@loading"
+                        @onclick="LoadMeetingsAsync">
+                    @(loading ? "Refreshing…" : "↻ Refresh")
+                </button>
+
+                <button type="button"
+                        class="primary"
+                        @onclick="OpenCreate">
+                    ＋ New meeting
+                </button>
+            }
+        </div>
+    </header>
+
+    @if (!string.IsNullOrWhiteSpace(error))
+    {
+        <div class="mt-alert error" role="alert">
+            <strong>Meeting error</strong>
+            <span>@error</span>
+            <button type="button" @onclick="ClearMessages">×</button>
+        </div>
+    }
+    else if (!string.IsNullOrWhiteSpace(notice))
+    {
+        <div class="mt-alert success" role="status">
+            <strong>SIPCore Meetings</strong>
+            <span>@notice</span>
+            <button type="button" @onclick="ClearMessages">×</button>
+        </div>
+    }
+
+    @if (loading && !ready)
+    {
+        <section class="panel mt-loading">
+            <div class="mt-spinner"></div>
+            <h2>Preparing your meetings</h2>
+            <p>Loading conference rooms and participant access.</p>
+        </section>
+    }
+    else
+    {
+        @switch (CurrentView)
+        {
+            case MeetingView.Home:
+                <MeetingHome Meetings="FilteredMeetings"
+                             CurrentExtension="Extension"
+                             OnCreate="OpenCreate"
+                             OnOpen="OpenMeetingAsync"
+                             OnJoin="JoinConference" />
+                break;
+
+            case MeetingView.Create:
+                <MeetingCreate Contacts="contacts"
+                               CurrentExtension="Extension"
+                               IsSaving="saving"
+                               OnCancel="BackHome"
+                               OnCreate="CreateMeetingAsync" />
+                break;
+
+            case MeetingView.Detail:
+                <MeetingDetail Meeting="selectedMeeting"
+                               Live="live"
+                               CurrentExtension="Extension"
+                               IsLoading="detailLoading"
+                               IsBusy="controlBusy"
+                               OnBack="BackHome"
+                               OnRefresh="RefreshSelectedMeetingAsync"
+                               OnRefreshLive="RefreshLiveAsync"
+                               OnJoin="JoinConference"
+                               OnStart="StartMeetingAsync"
+                               OnEnd="EndMeetingAsync"
+                               OnLock="LockMeetingAsync"
+                               OnUnlock="UnlockMeetingAsync"
+                               OnMemberAction="HandleMemberActionAsync" />
+                break;
+        }
+    }
+</div>
+
+@code {
+    private List<SipCoreMeetingDto> meetings = [];
+    private List<ExtensionDto> contacts = [];
+
+    private SipCoreMeetingDto? selectedMeeting;
+    private MeetingLiveResponse? live;
+
+    private MeetingView CurrentView = MeetingView.Home;
+
+    private bool loading;
+    private bool ready;
+    private bool saving;
+    private bool detailLoading;
+    private bool controlBusy;
+
+    private string search = "";
+    private string notice = "";
+    private string error = "";
+
+    private string Extension => State.Session.Extension ?? "";
+    private int CompanyId => State.Session.CompanyId;
+
+    private IReadOnlyList<SipCoreMeetingDto> FilteredMeetings =>
+        meetings
+            .Where(MatchesSearch)
+            .OrderBy(MeetingRules.SortRank)
+            .ThenBy(meeting =>
+                MeetingRules.ParseDate(meeting.StartDateTime) ??
+                MeetingRules.ParseDate(meeting.CreatedAt) ??
+                DateTime.MaxValue)
+            .ToList();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        if (!State.IsAuthenticated)
+        {
+            Navigation.NavigateTo("/login", replace: true);
+            return;
+        }
+
+        await LoadMeetingsAsync();
+    }
+
+    private async Task LoadMeetingsAsync()
+    {
+        if (loading)
+        {
+            return;
+        }
+
+        loading = true;
+        error = "";
+
+        try
+        {
+            var meetingsTask =
+                Api.GetMeetingsAsync(
+                    CompanyId,
+                    Extension);
+
+            var contactsTask =
+                Api.GetExtensionsAsync(
+                    Extension);
+
+            await Task.WhenAll(
+                meetingsTask,
+                contactsTask);
+
+            var meetingResponse =
+                await meetingsTask;
+
+            meetings =
+                meetingResponse.Meetings
+                ?? [];
+
+            contacts =
+                await contactsTask;
+
+            ready = true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OpenCreate()
+    {
+        ClearMessages();
+        CurrentView = MeetingView.Create;
+    }
+
+    private async Task OpenMeetingAsync(
+        SipCoreMeetingDto meeting)
+    {
+        selectedMeeting = meeting;
+        live = null;
+        CurrentView = MeetingView.Detail;
+
+        await RefreshSelectedMeetingAsync();
+
+        if (MeetingRules.IsLive(selectedMeeting))
+        {
+            await RefreshLiveAsync();
+        }
+    }
+
+    private void BackHome()
+    {
+        selectedMeeting = null;
+        live = null;
+        CurrentView = MeetingView.Home;
+    }
+
+    private async Task CreateMeetingAsync(
+        CreateMeetingRequest request)
+    {
+        if (saving)
+        {
+            return;
+        }
+
+        saving = true;
+        ClearMessages();
+
+        try
+        {
+            var response =
+                await Api.CreateMeetingAsync(
+                    CompanyId,
+                    request);
+
+            if (!response.Success)
+            {
+                throw new InvalidOperationException(
+                    response.Message
+                    ?? "The meeting could not be created.");
+            }
+
+            await LoadMeetingsAsync();
+
+            var created =
+                meetings.FirstOrDefault(meeting =>
+                    MeetingRules.IsSame(
+                        meeting.MeetingId,
+                        response.MeetingId));
+
+            if (created is null)
+            {
+                created =
+                    new SipCoreMeetingDto
+                    {
+                        MeetingId = response.MeetingId,
+                        CompanyId = CompanyId,
+                        Title = response.Title,
+                        ConferenceNumber = response.ConferenceNumber,
+                        ModeratorPin = response.ModeratorPin,
+                        ParticipantPin = response.ParticipantPin,
+                        CreatedByExtension = Extension,
+                        Status = response.Status,
+                        IsInstant = response.IsInstant,
+                        IsRecorded = response.IsRecorded,
+                        StartDateTime = response.StartDateTime,
+                        EndDateTime = response.EndDateTime
+                    };
+            }
+
+            notice =
+                string.IsNullOrWhiteSpace(response.JoinInstruction)
+                    ? "Meeting created successfully."
+                    : response.JoinInstruction;
+
+            await OpenMeetingAsync(created);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task RefreshSelectedMeetingAsync()
+    {
+        if (selectedMeeting is null ||
+            detailLoading)
+        {
+            return;
+        }
+
+        detailLoading = true;
+        error = "";
+
+        try
+        {
+            var response =
+                await Api.GetMeetingAsync(
+                    CompanyId,
+                    selectedMeeting.MeetingId,
+                    Extension);
+
+            if (!response.Success ||
+                response.Meeting is null)
+            {
+                throw new InvalidOperationException(
+                    response.Message
+                    ?? "Meeting details are unavailable.");
+            }
+
+            selectedMeeting =
+                response.Meeting;
+
+            UpdateMeetingInList(
+                selectedMeeting);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            detailLoading = false;
+        }
+    }
+
+    private async Task RefreshLiveAsync()
+    {
+        if (selectedMeeting is null)
+        {
+            return;
+        }
+
+        try
+        {
+            live =
+                await Api.GetLiveMeetingMembersAsync(
+                    CompanyId,
+                    selectedMeeting.MeetingId,
+                    Extension);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private async Task StartMeetingAsync()
+    {
+        await ExecuteControlAsync(
+            async request =>
+                await Api.StartMeetingAsync(
+                    CompanyId,
+                    selectedMeeting!.MeetingId,
+                    request),
+            "Meeting started.");
+    }
+
+    private async Task EndMeetingAsync()
+    {
+        await ExecuteControlAsync(
+            async request =>
+                await Api.EndMeetingAsync(
+                    CompanyId,
+                    selectedMeeting!.MeetingId,
+                    request),
+            "Meeting ended.");
+    }
+
+    private async Task LockMeetingAsync()
+    {
+        await ExecuteControlAsync(
+            async request =>
+                await Api.LockMeetingAsync(
+                    CompanyId,
+                    selectedMeeting!.MeetingId,
+                    request),
+            "Meeting locked.");
+    }
+
+    private async Task UnlockMeetingAsync()
+    {
+        await ExecuteControlAsync(
+            async request =>
+                await Api.UnlockMeetingAsync(
+                    CompanyId,
+                    selectedMeeting!.MeetingId,
+                    request),
+            "Meeting unlocked.");
+    }
+
+    private async Task ExecuteControlAsync(
+        Func<MeetingActionRequest, Task<MeetingControlResponse>> action,
+        string successMessage)
+    {
+        if (selectedMeeting is null ||
+            controlBusy)
+        {
+            return;
+        }
+
+        controlBusy = true;
+        ClearMessages();
+
+        try
+        {
+            var response =
+                await action(
+                    new MeetingActionRequest
+                    {
+                        ActorExtension = Extension
+                    });
+
+            if (!response.Success)
+            {
+                throw new InvalidOperationException(
+                    response.Message
+                    ?? "The meeting action failed.");
+            }
+
+            if (response.Meeting is not null)
+            {
+                selectedMeeting =
+                    response.Meeting;
+
+                UpdateMeetingInList(
+                    response.Meeting);
+            }
+            else
+            {
+                await RefreshSelectedMeetingAsync();
+            }
+
+            await RefreshLiveAsync();
+
+            notice = successMessage;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            controlBusy = false;
+        }
+    }
+
+    private async Task HandleMemberActionAsync(
+        MeetingMemberCommand command)
+    {
+        if (selectedMeeting is null ||
+            controlBusy ||
+            string.IsNullOrWhiteSpace(command.MemberId))
+        {
+            return;
+        }
+
+        controlBusy = true;
+        ClearMessages();
+
+        try
+        {
+            var request =
+                new MeetingMemberActionRequest
+                {
+                    ActorExtension = Extension,
+                    MemberId = command.MemberId.Trim()
+                };
+
+            SimpleSuccessResponse response =
+                command.Action switch
+                {
+                    MeetingMemberAction.Mute =>
+                        await Api.MuteMeetingMemberAsync(
+                            CompanyId,
+                            selectedMeeting.MeetingId,
+                            request),
+
+                    MeetingMemberAction.Unmute =>
+                        await Api.UnmuteMeetingMemberAsync(
+                            CompanyId,
+                            selectedMeeting.MeetingId,
+                            request),
+
+                    MeetingMemberAction.Kick =>
+                        await Api.KickMeetingMemberAsync(
+                            CompanyId,
+                            selectedMeeting.MeetingId,
+                            request),
+
+                    _ =>
+                        throw new InvalidOperationException(
+                            "Unsupported member action.")
+                };
+
+            if (!response.Success)
+            {
+                throw new InvalidOperationException(
+                    response.Message
+                    ?? "The member action failed.");
+            }
+
+            await RefreshLiveAsync();
+
+            notice =
+                command.Action switch
+                {
+                    MeetingMemberAction.Mute =>
+                        "Participant muted.",
+
+                    MeetingMemberAction.Unmute =>
+                        "Participant unmuted.",
+
+                    MeetingMemberAction.Kick =>
+                        "Participant removed.",
+
+                    _ =>
+                        "Participant updated."
+                };
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            controlBusy = false;
+        }
+    }
+
+    private void JoinConference(
+        string conferenceNumber)
+    {
+        if (string.IsNullOrWhiteSpace(
+            conferenceNumber))
+        {
+            error =
+                "This meeting does not have a conference number.";
+
+            return;
+        }
+
+        Navigation.NavigateTo(
+            $"/calls?number={Uri.EscapeDataString(conferenceNumber)}");
+    }
+
+    private void UpdateMeetingInList(
+        SipCoreMeetingDto meeting)
+    {
+        var index =
+            meetings.FindIndex(item =>
+                MeetingRules.IsSame(
+                    item.MeetingId,
+                    meeting.MeetingId));
+
+        if (index >= 0)
+        {
+            meetings[index] = meeting;
+        }
+        else
+        {
+            meetings.Insert(0, meeting);
+        }
+    }
+
+    private bool MatchesSearch(
+        SipCoreMeetingDto meeting)
+    {
+        if (string.IsNullOrWhiteSpace(search))
+        {
+            return true;
+        }
+
+        var value =
+            search.Trim();
+
+        return meeting.Title.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               meeting.ConferenceNumber.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               meeting.Status.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               meeting.CreatedByExtension.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               meeting.CompanyName.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void ClearSearch()
+    {
+        search = "";
+    }
+
+    private void ClearMessages()
+    {
+        notice = "";
+        error = "";
+    }
+}

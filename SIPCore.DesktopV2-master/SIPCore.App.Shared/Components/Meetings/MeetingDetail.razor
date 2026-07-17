@@ -1,0 +1,396 @@
+@using SIPCore.App.Shared.Models
+
+@if (Meeting is null)
+{
+    <section class="panel mt-empty">
+        <span>◉</span>
+        <h3>Meeting unavailable</h3>
+        <p>Return to the meeting list and select a conference room.</p>
+    </section>
+}
+else
+{
+    <section class="mt-detail-shell">
+        <header class="panel mt-detail-header">
+            <div class="mt-detail-leading">
+                <button type="button"
+                        class="mt-back"
+                        @onclick="OnBack">
+                    ←
+                </button>
+
+                <div>
+                    <p class="eyebrow">Meeting room</p>
+                    <h1>@MeetingRules.MeetingTitle(Meeting)</h1>
+
+                    <div class="mt-detail-meta">
+                        <span class="mt-status @MeetingRules.StatusCss(Meeting.Status)">
+                            @MeetingRules.StatusText(Meeting.Status)
+                        </span>
+
+                        <span>
+                            Host @Meeting.CreatedByExtension
+                        </span>
+
+                        @if (Meeting.IsRecorded)
+                        {
+                            <span>● Recording enabled</span>
+                        }
+
+                        @if (Meeting.IsLocked)
+                        {
+                            <span>🔒 Locked</span>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-detail-actions">
+                <button type="button"
+                        disabled="@IsLoading"
+                        @onclick="OnRefresh">
+                    ↻ Refresh
+                </button>
+
+                <button type="button"
+                        class="primary"
+                        disabled="@MeetingRules.IsEnded(Meeting)"
+                        @onclick="() => OnJoin.InvokeAsync(Meeting.ConferenceNumber)">
+                    ☎ Join meeting
+                </button>
+            </div>
+        </header>
+
+        @if (IsLoading)
+        {
+            <section class="panel mt-loading">
+                <div class="mt-spinner"></div>
+                <h2>Loading meeting details</h2>
+            </section>
+        }
+        else
+        {
+            <section class="mt-detail-grid">
+                <main class="mt-detail-main">
+                    <article class="panel mt-conference-card">
+                        <div class="mt-conference-icon">◉</div>
+
+                        <div>
+                            <small>Conference number</small>
+                            <strong>@DisplayValue(Meeting.ConferenceNumber)</strong>
+                            <span>
+                                Dial this number from SIPCore to join the meeting.
+                            </span>
+                        </div>
+
+                        <button type="button"
+                                class="primary"
+                                disabled="@MeetingRules.IsEnded(Meeting)"
+                                @onclick="() => OnJoin.InvokeAsync(Meeting.ConferenceNumber)">
+                            ☎ Join
+                        </button>
+                    </article>
+
+                    <article class="panel">
+                        <div class="mt-section-heading">
+                            <div>
+                                <p class="eyebrow">Meeting controls</p>
+                                <h2>Host actions</h2>
+                            </div>
+                        </div>
+
+                        @if (IsHost)
+                        {
+                            <div class="mt-host-controls">
+                                <button type="button"
+                                        disabled="@IsBusy"
+                                        @onclick="OnStart">
+                                    ▶ Start
+                                </button>
+
+                                <button type="button"
+                                        disabled="@IsBusy"
+                                        @onclick="OnEnd"
+                                        class="danger-outline">
+                                    ■ End
+                                </button>
+
+                                @if (Meeting.IsLocked)
+                                {
+                                    <button type="button"
+                                            disabled="@IsBusy"
+                                            @onclick="OnUnlock">
+                                        🔓 Unlock
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button type="button"
+                                            disabled="@IsBusy"
+                                            @onclick="OnLock">
+                                        🔒 Lock
+                                    </button>
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="mt-inline-info">
+                                Host controls are available only to the meeting creator.
+                            </div>
+                        }
+                    </article>
+
+                    <article class="panel mt-live-card">
+                        <div class="mt-section-heading">
+                            <div>
+                                <p class="eyebrow">Live conference</p>
+                                <h2>Connected members</h2>
+                            </div>
+
+                            <button type="button"
+                                    @onclick="OnRefreshLive">
+                                ↻ Refresh live data
+                            </button>
+                        </div>
+
+                        @if (Live is null ||
+                             string.IsNullOrWhiteSpace(Live.Live))
+                        {
+                            <div class="mt-empty compact">
+                                <span>◎</span>
+                                <h3>No live member data</h3>
+                                <p>
+                                    Start or join the meeting, then refresh this section.
+                                </p>
+                            </div>
+                        }
+                        else
+                        {
+                            <pre class="mt-live-output">@Live.Live</pre>
+                        }
+                    </article>
+
+                    @if (IsHost &&
+                         !MeetingRules.IsEnded(Meeting))
+                    {
+                        <article class="panel">
+                            <div class="mt-section-heading">
+                                <div>
+                                    <p class="eyebrow">Participant control</p>
+                                    <h2>Manage a live member</h2>
+                                </div>
+                            </div>
+
+                            <p class="mt-help-text">
+                                Enter the member ID shown by the live conference response.
+                            </p>
+
+                            <div class="mt-member-control">
+                                <input placeholder="Member ID"
+                                       @bind="memberId" />
+
+                                <button type="button"
+                                        disabled="@(!CanControlMember)"
+                                        @onclick="() => SendMemberAction(MeetingMemberAction.Mute)">
+                                    Mute
+                                </button>
+
+                                <button type="button"
+                                        disabled="@(!CanControlMember)"
+                                        @onclick="() => SendMemberAction(MeetingMemberAction.Unmute)">
+                                    Unmute
+                                </button>
+
+                                <button type="button"
+                                        class="danger"
+                                        disabled="@(!CanControlMember)"
+                                        @onclick="() => SendMemberAction(MeetingMemberAction.Kick)">
+                                    Remove
+                                </button>
+                            </div>
+                        </article>
+                    }
+                </main>
+
+                <aside class="mt-detail-side">
+                    <article class="panel mt-info-card">
+                        <h2>Meeting information</h2>
+
+                        <div class="mt-info-row">
+                            <span>Meeting ID</span>
+                            <strong>@DisplayValue(Meeting.MeetingId)</strong>
+                        </div>
+
+                        <div class="mt-info-row">
+                            <span>Status</span>
+                            <strong>@MeetingRules.StatusText(Meeting.Status)</strong>
+                        </div>
+
+                        <div class="mt-info-row">
+                            <span>Host</span>
+                            <strong>@DisplayValue(Meeting.CreatedByExtension)</strong>
+                        </div>
+
+                        <div class="mt-info-row">
+                            <span>Company</span>
+                            <strong>@DisplayValue(Meeting.CompanyName)</strong>
+                        </div>
+
+                        <div class="mt-info-row">
+                            <span>Type</span>
+                            <strong>
+                                @(Meeting.IsInstant
+                                    ? "Instant"
+                                    : "Scheduled")
+                            </strong>
+                        </div>
+
+                        <div class="mt-info-row">
+                            <span>Duration</span>
+                            <strong>@MeetingRules.DurationText(Meeting)</strong>
+                        </div>
+
+                        <div class="mt-info-row">
+                            <span>Created</span>
+                            <strong>
+                                @MeetingRules.DateTimeText(
+                                    Meeting.CreatedAt,
+                                    "Not available")
+                            </strong>
+                        </div>
+
+                        <div class="mt-info-row">
+                            <span>Scheduled start</span>
+                            <strong>
+                                @MeetingRules.DateTimeText(
+                                    Meeting.StartDateTime)
+                            </strong>
+                        </div>
+
+                        <div class="mt-info-row">
+                            <span>Scheduled end</span>
+                            <strong>
+                                @MeetingRules.DateTimeText(
+                                    Meeting.EndDateTime,
+                                    "Not specified")
+                            </strong>
+                        </div>
+                    </article>
+
+                    <article class="panel mt-access-card">
+                        <h2>Access credentials</h2>
+
+                        <div>
+                            <small>Participant PIN</small>
+                            <strong>
+                                @DisplayValue(Meeting.ParticipantPin)
+                            </strong>
+                        </div>
+
+                        @if (IsHost)
+                        {
+                            <div>
+                                <small>Moderator PIN</small>
+                                <strong>
+                                    @DisplayValue(Meeting.ModeratorPin)
+                                </strong>
+                            </div>
+                        }
+
+                        <p>
+                            Share the conference number and participant PIN only
+                            with invited attendees.
+                        </p>
+                    </article>
+
+                    <article class="panel mt-description-card">
+                        <h2>Description</h2>
+                        <p>
+                            @(string.IsNullOrWhiteSpace(Meeting.Description)
+                                ? "No meeting description was provided."
+                                : Meeting.Description)
+                        </p>
+                    </article>
+                </aside>
+            </section>
+        }
+    </section>
+}
+
+@code {
+    private string memberId = "";
+
+    [Parameter]
+    public SipCoreMeetingDto? Meeting { get; set; }
+
+    [Parameter]
+    public MeetingLiveResponse? Live { get; set; }
+
+    [Parameter, EditorRequired]
+    public string CurrentExtension { get; set; } = "";
+
+    [Parameter]
+    public bool IsLoading { get; set; }
+
+    [Parameter]
+    public bool IsBusy { get; set; }
+
+    [Parameter]
+    public EventCallback OnBack { get; set; }
+
+    [Parameter]
+    public EventCallback OnRefresh { get; set; }
+
+    [Parameter]
+    public EventCallback OnRefreshLive { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnJoin { get; set; }
+
+    [Parameter]
+    public EventCallback OnStart { get; set; }
+
+    [Parameter]
+    public EventCallback OnEnd { get; set; }
+
+    [Parameter]
+    public EventCallback OnLock { get; set; }
+
+    [Parameter]
+    public EventCallback OnUnlock { get; set; }
+
+    [Parameter]
+    public EventCallback<MeetingMemberCommand> OnMemberAction { get; set; }
+
+    private bool IsHost =>
+        Meeting is not null &&
+        MeetingRules.IsSame(
+            Meeting.CreatedByExtension,
+            CurrentExtension);
+
+    private bool CanControlMember =>
+        IsHost &&
+        !IsBusy &&
+        !string.IsNullOrWhiteSpace(memberId);
+
+    private Task SendMemberAction(
+        MeetingMemberAction action)
+    {
+        if (!CanControlMember)
+        {
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+
+        return OnMemberAction.InvokeAsync(
+            new MeetingMemberCommand(
+                memberId.Trim(),
+                action));
+    }
+
+    private static string DisplayValue(
+        string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? "Not available"
+            : value;
+}

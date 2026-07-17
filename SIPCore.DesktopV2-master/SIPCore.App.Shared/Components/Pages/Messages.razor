@@ -1,0 +1,3754 @@
+@page "/messages"
+
+@using System.Text.Json
+@using System.Text.RegularExpressions
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.JSInterop
+@using SIPCore.App.Shared.Services
+
+@inject SipCoreApiClient Api
+@inject AppState State
+@inject IJSRuntime JS
+@inject ISoundService SoundService
+
+@implements IAsyncDisposable
+
+<PageTitle>Messages | SIPCore</PageTitle>
+
+<div class="messages-page">
+
+    <!-- =====================================================
+         COMPACT PAGE TOOLBAR
+         ===================================================== -->
+
+    <header class="messages-toolbar">
+        <div class="messages-toolbar-title">
+            <p class="eyebrow">Business Messaging</p>
+
+            <div class="messages-title-row">
+                <h1>Messages</h1>
+
+                @if (TotalUnreadCount > 0)
+                {
+                    <span class="messages-total-unread">
+                        @FormatUnreadCount(TotalUnreadCount)
+                    </span>
+                }
+            </div>
+
+            <p>
+                @FilteredConversations.Count
+                @(FilteredConversations.Count == 1
+                    ? "conversation"
+                    : "conversations")
+            </p>
+        </div>
+
+        <div class="messages-toolbar-actions">
+            <label class="messages-global-search">
+                <span aria-hidden="true">⌕</span>
+
+                <input type="search"
+                       placeholder="Search conversations"
+                       aria-label="Search conversations"
+                       autocomplete="off"
+                       @bind="conversationSearch"
+                       @bind:event="oninput" />
+
+                @if (!string.IsNullOrWhiteSpace(conversationSearch))
+                {
+                    <button type="button"
+                            title="Clear search"
+                            aria-label="Clear conversation search"
+                            @onclick="ClearConversationSearch">
+                        ×
+                    </button>
+                }
+            </label>
+
+            <button type="button"
+                    class="primary new-message-button"
+                    @onclick="ShowNewConversation">
+                <span aria-hidden="true">＋</span>
+                New conversation
+            </button>
+        </div>
+    </header>
+
+    <!-- =====================================================
+         MAIN MESSAGING WORKSPACE
+         ===================================================== -->
+
+    <div class="messaging-workspace professional-messaging-workspace">
+
+        <!-- =================================================
+             CONVERSATION SIDEBAR
+             ================================================= -->
+
+        <aside class="panel conversation-panel @(ShowMobileChat ? "mobile-hidden" : "")">
+
+            <header class="conversation-panel-header">
+                <div>
+                    <h2>Conversations</h2>
+
+                    <small>
+                        @localState.Conversations.Count total
+                    </small>
+                </div>
+
+                <button type="button"
+                        class="icon-button"
+                        title="Refresh selected conversation"
+                        aria-label="Refresh selected conversation"
+                        disabled="@(loadingMessages || selectedConversation is null)"
+                        @onclick="RefreshSelectedConversationAsync">
+                    ↻
+                </button>
+            </header>
+
+            <div class="conversation-sidebar-search">
+                <label>
+                    <span aria-hidden="true">⌕</span>
+
+                    <input type="search"
+                           placeholder="Name, extension or message"
+                           aria-label="Search conversation list"
+                           autocomplete="off"
+                           @bind="conversationSearch"
+                           @bind:event="oninput" />
+                </label>
+            </div>
+
+            <div class="conversation-filter-bar">
+                <button type="button"
+                        class="@(conversationFilter == "All" ? "active" : string.Empty)"
+                        @onclick='() => SetConversationFilter("All")'>
+                    All
+                </button>
+
+                <button type="button"
+                        class="@(conversationFilter == "Unread" ? "active" : string.Empty)"
+                        @onclick='() => SetConversationFilter("Unread")'>
+                    Unread
+
+                    @if (TotalUnreadCount > 0)
+                    {
+                        <span>
+                            @FormatUnreadCount(TotalUnreadCount)
+                        </span>
+                    }
+                </button>
+            </div>
+
+            @if (loadingLocalState)
+            {
+                <div class="messaging-empty conversation-empty-state">
+                    <div class="message-loading-spinner"></div>
+
+                    <h3>Loading conversations</h3>
+
+                    <p>
+                        Please wait while your local message history
+                        is prepared.
+                    </p>
+                </div>
+            }
+            else if (FilteredConversations.Count == 0)
+            {
+                <div class="messaging-empty conversation-empty-state">
+                    <div class="message-orb">💬</div>
+
+                    <h3>
+                        @(conversationFilter == "Unread"
+                            ? "No unread messages"
+                            : "No conversations yet")
+                    </h3>
+
+                    <p>
+                        @(conversationFilter == "Unread"
+                            ? "You have read all your conversations."
+                            : "Enter an extension or open a contact to begin chatting.")
+                    </p>
+
+                    @if (conversationFilter != "Unread")
+                    {
+                        <button type="button"
+                                class="primary"
+                                @onclick="ShowNewConversation">
+                            Start conversation
+                        </button>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="conversation-list">
+
+                    @foreach (var conversation in FilteredConversations)
+                    {
+                        <button type="button"
+                                class="conversation-row @(IsSelected(conversation) ? "selected" : string.Empty)"
+                                @key="conversation.Extension"
+                                @onclick="() => OpenConversationAsync(conversation.Extension)">
+
+                            <span class="conversation-avatar-wrapper">
+                                <span class="conversation-avatar">
+                                    @ConversationInitial(conversation)
+                                </span>
+
+                                <span class="presence-indicator @(conversation.IsOnline ? "online" : "offline")">
+                                </span>
+                            </span>
+
+                            <span class="conversation-summary">
+                                <span class="conversation-name-row">
+                                    <strong>
+                                        @DisplayConversationName(conversation)
+                                    </strong>
+
+                                    <time datetime="@conversation.LastMessageAt.ToString("O")">
+                                        @FormatConversationTime(
+                                            conversation.LastMessageAt)
+                                    </time>
+                                </span>
+
+                                <span class="conversation-extension-line">
+                                    Extension @conversation.Extension
+
+                                    @if (conversation.IsExternal &&
+                                         !string.IsNullOrWhiteSpace(
+                                             conversation.CompanyName))
+                                    {
+                                        <span class="external-conversation-label">
+                                            @conversation.CompanyName
+                                        </span>
+                                    }
+                                </span>
+
+                                <span class="conversation-preview-row">
+                                    <span class="conversation-preview">
+                                        @if (conversation.LastMessageWasMine)
+                                        {
+                                            <span class="conversation-you-prefix">
+                                                You:
+                                            </span>
+                                        }
+
+                                        @ConversationPreview(conversation)
+                                    </span>
+
+                                    @if (conversation.UnreadCount > 0)
+                                    {
+                                        <span class="unread-badge">
+                                            @FormatUnreadCount(
+                                                conversation.UnreadCount)
+                                        </span>
+                                    }
+                                </span>
+                            </span>
+                        </button>
+                    }
+
+                </div>
+            }
+
+            <footer class="conversation-panel-footer">
+                <span>
+                    Signed in as
+                    <strong>@CurrentExtension</strong>
+                </span>
+
+                <span class="conversation-storage-status">
+                    Stored securely on this device
+                </span>
+            </footer>
+
+        </aside>
+
+        <!-- =================================================
+             CHAT WORKSPACE
+             ================================================= -->
+
+        <main class="panel chat-panel @(ShowMobileChat ? "mobile-visible" : "")">
+
+            @if (selectedConversation is null)
+            {
+                <div class="chat-placeholder professional-chat-placeholder">
+                    <div class="message-orb large">💬</div>
+
+                    <h2>Your SIPCore conversations</h2>
+
+                    <p>
+                        Select an existing conversation from the list
+                        or begin a secure chat using another extension.
+                    </p>
+
+                    <div class="chat-placeholder-actions">
+                        <button type="button"
+                                class="primary"
+                                @onclick="ShowNewConversation">
+                            ＋ New conversation
+                        </button>
+                    </div>
+
+                    <div class="chat-placeholder-features">
+                        <span>✓ Secure middleware sync</span>
+                        <span>✓ Replies and reactions</span>
+                        <span>✓ Delivered and read status</span>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="chat-layout">
+
+                    <!-- =========================================
+                         STICKY CHAT HEADER
+                         ========================================= -->
+
+                    <header class="chat-header professional-chat-header">
+
+                        <div class="chat-header-leading">
+                            <button type="button"
+                                    class="mobile-chat-back-button"
+                                    title="Back to conversations"
+                                    aria-label="Back to conversations"
+                                    @onclick="ReturnToConversationList">
+                                ←
+                            </button>
+
+                            <span class="conversation-avatar-wrapper">
+                                <span class="conversation-avatar large">
+                                    @ConversationInitial(
+                                        selectedConversation)
+                                </span>
+
+                                <span class="presence-indicator @(selectedConversation.IsOnline ? "online" : "offline")">
+                                </span>
+                            </span>
+
+                            <span class="chat-contact-details">
+                                <strong>
+                                    @DisplayConversationName(
+                                        selectedConversation)
+                                </strong>
+
+                                <span class="chat-contact-meta">
+                                    <span>
+                                        Extension
+                                        @selectedConversation.Extension
+                                    </span>
+
+                                    <span class="meta-divider">•</span>
+
+                                    <span class="chat-presence-text @(selectedConversation.IsOnline ? "online" : "offline")">
+                                        @(selectedConversation.IsOnline
+                                            ? "Available"
+                                            : "Offline")
+                                    </span>
+                                </span>
+
+                                @if (!string.IsNullOrWhiteSpace(
+                                    selectedConversation.CompanyName))
+                                {
+                                    <small>
+                                        @selectedConversation.CompanyName
+                                    </small>
+                                }
+                            </span>
+                        </div>
+
+                        <div class="chat-header-actions">
+                            <button type="button"
+                                    class="icon-button"
+                                    title="Refresh conversation"
+                                    aria-label="Refresh conversation"
+                                    disabled="@loadingMessages"
+                                    @onclick="RefreshSelectedConversationAsync">
+                                ↻
+                            </button>
+
+                            <button type="button"
+                                    class="icon-button"
+                                    title="Start another conversation"
+                                    aria-label="Start another conversation"
+                                    @onclick="ShowNewConversation">
+                                ＋
+                            </button>
+                        </div>
+
+                    </header>
+
+                    <!-- =========================================
+                         CHAT THREAD
+                         ========================================= -->
+
+                    <section class="chat-message-area"
+                             id="chat-message-area"
+                             aria-label="Message conversation">
+
+                        @if (loadingMessages && messages.Count == 0)
+                        {
+                            <div class="messaging-empty compact">
+                                <div class="message-loading-spinner"></div>
+
+                                <p>Loading messages…</p>
+                            </div>
+                        }
+                        else if (messages.Count == 0)
+                        {
+                            <div class="messaging-empty empty-thread-state">
+                                <div class="conversation-avatar extra-large">
+                                    @ConversationInitial(
+                                        selectedConversation)
+                                </div>
+
+                                <h3>
+                                    @DisplayConversationName(
+                                        selectedConversation)
+                                </h3>
+
+                                <p>
+                                    This is the beginning of your conversation
+                                    with extension
+                                    <strong>
+                                        @selectedConversation.Extension
+                                    </strong>.
+                                </p>
+
+                                <span>
+                                    Send a message below to get started.
+                                </span>
+                            </div>
+                        }
+                        else
+                        {
+                            DateTime? previousMessageDate = null;
+
+                            @foreach (var messageItem in messages)
+                            {
+                                var parsedTime =
+                                    ParseMessageTime(
+                                        messageItem.SentAt);
+
+                                var messageDate =
+                                    parsedTime
+                                        .ToLocalTime()
+                                        .Date;
+
+                                var showDateSeparator =
+                                    previousMessageDate is null ||
+                                    previousMessageDate.Value !=
+                                    messageDate;
+
+                                if (showDateSeparator)
+                                {
+                                    <div class="message-date-separator">
+                                        <span>
+                                            @FormatMessageDate(
+                                                messageItem.SentAt)
+                                        </span>
+                                    </div>
+                                }
+
+                                previousMessageDate = messageDate;
+
+                                var sentByMe =
+                                    IsSentByCurrentUser(
+                                        messageItem);
+
+                                <article class="chat-message-row @(sentByMe ? "mine" : "theirs")"
+                                         @key="messageItem.MessageId">
+
+                                    <div class="chat-bubble">
+
+                                        @if (!string.IsNullOrWhiteSpace(
+                                            messageItem.ReplyPreview))
+                                        {
+                                            <div class="reply-preview">
+                                                <span class="reply-preview-label">
+                                                    Reply
+                                                </span>
+
+                                                <span>
+                                                    @messageItem.ReplyPreview
+                                                </span>
+                                            </div>
+                                        }
+
+                                        @if (messageItem.IsDeleted)
+                                        {
+                                            <p class="deleted-message">
+                                                <span aria-hidden="true">⊘</span>
+                                                Message deleted
+                                            </p>
+                                        }
+                                        else
+                                        {
+                                            var media =
+                                                ParseMediaMessage(
+                                                    messageItem.Body);
+
+                                            if (media is not null &&
+                                                media.IsVoice)
+                                            {
+                                                <div class="voice-message-card">
+                                                    <span class="media-message-icon"
+                                                          aria-hidden="true">
+                                                        🎙
+                                                    </span>
+
+                                                    <div>
+                                                        <strong>Voice note</strong>
+
+                                                        <audio controls
+                                                               preload="metadata"
+                                                               src="@media.Url">
+                                                            Your device cannot play this voice note.
+                                                        </audio>
+                                                    </div>
+                                                </div>
+                                            }
+                                            else if (media is not null &&
+                                                     media.IsImage)
+                                            {
+                                                <button type="button"
+                                                        class="image-attachment-card"
+                                                        title="Open @media.DisplayFileName"
+                                                        @onclick="() => OpenMediaAsync(media.Url)">
+                                                    <img src="@media.Url"
+                                                         alt="@media.DisplayFileName"
+                                                         loading="lazy" />
+
+                                                    <span>
+                                                        <strong>@media.DisplayFileName</strong>
+                                                        <small>Tap to open image</small>
+                                                    </span>
+                                                </button>
+                                            }
+                                            else if (media is not null)
+                                            {
+                                                <button type="button"
+                                                        class="attachment-message-card"
+                                                        title="Open @media.DisplayFileName"
+                                                        @onclick="() => OpenMediaAsync(media.Url)">
+                                                    <span class="media-message-icon"
+                                                          aria-hidden="true">
+                                                        @AttachmentIcon(media)
+                                                    </span>
+
+                                                    <span>
+                                                        <strong>@media.DisplayFileName</strong>
+                                                        <small>
+                                                            @AttachmentDescription(media)
+                                                        </small>
+                                                    </span>
+
+                                                    <span class="attachment-open-icon"
+                                                          aria-hidden="true">
+                                                        ↗
+                                                    </span>
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <p class="message-body">
+                                                    @VisibleMessageBody(
+                                                        messageItem.Body)
+                                                </p>
+                                            }
+                                        }
+
+                                        <footer class="message-metadata">
+                                            <time datetime="@parsedTime.ToString("O")">
+                                                @FormatMessageTime(
+                                                    messageItem.SentAt)
+                                            </time>
+
+                                            @if (sentByMe)
+                                            {
+                                                <span class="message-status @MessageStatusCss(messageItem.Status)">
+                                                    @FormatMessageStatus(
+                                                        messageItem.Status)
+                                                </span>
+                                            }
+                                        </footer>
+
+                                        @if (!string.IsNullOrWhiteSpace(
+                                            messageItem.Reaction))
+                                        {
+                                            <button type="button"
+                                                    class="message-reaction"
+                                                    title="Message reaction"
+                                                    aria-label="Message reaction @messageItem.Reaction"
+                                                    @onclick="() => ToggleReactionMenu(messageItem.MessageId)">
+                                                @messageItem.Reaction
+                                            </button>
+                                        }
+
+                                        @if (!messageItem.IsDeleted)
+                                        {
+                                            <div class="message-actions">
+                                                <button type="button"
+                                                        title="Reply"
+                                                        aria-label="Reply to message"
+                                                        @onclick="() => BeginReply(messageItem)">
+                                                    ↩
+                                                </button>
+
+                                                <button type="button"
+                                                        title="React"
+                                                        aria-label="React to message"
+                                                        @onclick="() => ToggleReactionMenu(messageItem.MessageId)">
+                                                    ☺
+                                                </button>
+
+                                                @if (sentByMe)
+                                                {
+                                                    <button type="button"
+                                                            class="danger"
+                                                            title="Delete for everyone"
+                                                            aria-label="Delete message"
+                                                            @onclick="() => DeleteMessageAsync(messageItem)">
+                                                        🗑
+                                                    </button>
+                                                }
+                                            </div>
+                                        }
+
+                                        @if (reactionMessageId ==
+                                             messageItem.MessageId)
+                                        {
+                                            <div class="reaction-menu"
+                                                 role="menu"
+                                                 aria-label="Select a reaction">
+
+                                                @foreach (var reaction in Reactions)
+                                                {
+                                                    <button type="button"
+                                                            role="menuitem"
+                                                            aria-label="React with @reaction"
+                                                            @onclick="() => ReactToMessageAsync(messageItem, reaction)">
+                                                        @reaction
+                                                    </button>
+                                                }
+
+                                            </div>
+                                        }
+
+                                    </div>
+
+                                </article>
+                            }
+                        }
+
+                    </section>
+
+                    @if (ShowScrollToLatestButton)
+                    {
+                        <button type="button"
+                                class="scroll-to-latest-button"
+                                title="Scroll to the latest message"
+                                aria-label="Scroll to the latest message"
+                                @onclick="ScrollToLatestFromButtonAsync">
+                            <span class="scroll-to-latest-icon" aria-hidden="true">↓</span>
+                            <span>Latest</span>
+
+                            @if (unseenMessageCount > 0)
+                            {
+                                <span class="scroll-to-latest-count">
+                                    @FormatUnreadCount(unseenMessageCount)
+                                </span>
+                            }
+                        </button>
+                    }
+
+                    <!-- =========================================
+                         FIXED MESSAGE COMPOSER
+                         ========================================= -->
+
+                    <footer class="message-composer professional-message-composer">
+
+                        @if (replyingTo is not null)
+                        {
+                            <div class="composer-reply-preview">
+                                <span class="composer-reply-icon">
+                                    ↩
+                                </span>
+
+                                <span class="composer-reply-content">
+                                    <strong>
+                                        Replying to
+                                        @(IsSentByCurrentUser(replyingTo)
+                                            ? "your message"
+                                            : DisplayConversationName(
+                                                selectedConversation))
+                                    </strong>
+
+                                    <span>
+                                        @BuildReplyPreview(replyingTo)
+                                    </span>
+                                </span>
+
+                                <button type="button"
+                                        title="Cancel reply"
+                                        aria-label="Cancel reply"
+                                        @onclick="CancelReply">
+                                    ×
+                                </button>
+                            </div>
+                        }
+
+                        @if (isRecording)
+                        {
+                            <div class="voice-recording-banner">
+                                <span class="recording-live-dot"></span>
+
+                                <span>
+                                    <strong>Recording voice note</strong>
+                                    <small>@FormatRecordingDuration(recordingSeconds)</small>
+                                </span>
+
+                                <button type="button"
+                                        class="recording-cancel-button"
+                                        disabled="@uploadingMedia"
+                                        @onclick="CancelVoiceRecordingAsync">
+                                    Cancel
+                                </button>
+
+                                <button type="button"
+                                        class="primary recording-send-button"
+                                        disabled="@uploadingMedia"
+                                        @onclick="StopAndSendVoiceRecordingAsync">
+                                    @(uploadingMedia
+                                        ? "Uploading…"
+                                        : "Stop & send")
+                                </button>
+                            </div>
+                        }
+
+                        @if (uploadingMedia && !isRecording)
+                        {
+                            <div class="media-upload-banner"
+                                 role="status">
+                                <span class="mini-spinner"></span>
+                                <span>@mediaOperationText</span>
+                            </div>
+                        }
+
+                        <div class="composer-main-row">
+                            <button type="button"
+                                    class="composer-tool-button @(isRecording ? "recording" : "")"
+                                    title="@(isRecording ? "Stop recording" : "Record voice note")"
+                                    aria-label="@(isRecording ? "Stop recording" : "Record voice note")"
+                                    disabled="@(selectedConversation is null || sendingMessage || uploadingMedia)"
+                                    @onclick="ToggleVoiceRecordingAsync">
+                                @(isRecording ? "■" : "🎙")
+                            </button>
+
+                            <label class="composer-tool-button @(selectedConversation is null || sendingMessage || uploadingMedia || isRecording ? "disabled" : "")"
+                                   title="Send attachment"
+                                   aria-label="Send attachment">
+                                📎
+
+                                <InputFile class="hidden-file-input"
+                                           disabled="@(selectedConversation is null || sendingMessage || uploadingMedia || isRecording)"
+                                           OnChange="HandleAttachmentSelectedAsync" />
+                            </label>
+
+                            <div class="composer-input-wrapper">
+                                <textarea placeholder="Write a message…"
+                                          aria-label="Write a message"
+                                          disabled="@(sendingMessage || uploadingMedia || isRecording)"
+                                          @bind="composerBody"
+                                          @bind:event="oninput"
+                                          @onkeydown="HandleComposerKeyDown">
+                                </textarea>
+
+                                <span class="composer-character-count">
+                                    @composerBody.Length
+                                </span>
+                            </div>
+
+                            <button type="button"
+                                    class="primary send-message-button"
+                                    disabled="@(!CanSendMessage)"
+                                    @onclick="SendMessageAsync">
+
+                                @if (sendingMessage)
+                                {
+                                    <span class="button-spinner"></span>
+                                    <span>Sending</span>
+                                }
+                                else
+                                {
+                                    <span>Send</span>
+                                    <span aria-hidden="true">➤</span>
+                                }
+                            </button>
+                        </div>
+
+                        <div class="composer-footer-row">
+                            <small>
+                                Enter to send
+                                <span>•</span>
+                                Shift + Enter for a new line
+                            </small>
+
+                            @if (loadingMessages && messages.Count > 0)
+                            {
+                                <span class="conversation-syncing">
+                                    <span class="mini-spinner"></span>
+                                    Synchronizing
+                                </span>
+                            }
+                        </div>
+
+                    </footer>
+
+                </div>
+            }
+
+        </main>
+
+    </div>
+
+    <!-- =====================================================
+         NEW CONVERSATION MODAL
+         ===================================================== -->
+    @if (showNewConversation)
+    {
+        <div class="message-modal-backdrop"
+             role="presentation"
+             @onclick="CancelNewConversation">
+
+            <section class="message-modal"
+                     role="dialog"
+                     aria-modal="true"
+                     aria-labelledby="new-conversation-title"
+                     @onclick:stopPropagation="true">
+
+                <header class="message-modal-header">
+                    <div class="message-modal-icon">
+                        ✉
+                    </div>
+
+                    <div>
+                        <p class="eyebrow">New message</p>
+
+                        <h2 id="new-conversation-title">
+                            Start a conversation
+                        </h2>
+
+                        <p>
+                            Enter the recipient’s SIPCore extension.
+                            Existing middleware messages will be loaded
+                            automatically.
+                        </p>
+                    </div>
+
+                    <button type="button"
+                            class="modal-close-button"
+                            title="Close"
+                            aria-label="Close new conversation"
+                            @onclick="CancelNewConversation">
+                        ×
+                    </button>
+                </header>
+
+                <div class="message-modal-body">
+                    <label for="receiverExtension">
+                        Receiver extension
+                        <span aria-hidden="true">*</span>
+                    </label>
+
+                    <div class="extension-input-wrapper">
+                        <span aria-hidden="true">#</span>
+
+                        <input id="receiverExtension"
+                               type="text"
+                               inputmode="numeric"
+                               autocomplete="off"
+                               placeholder="For example, 1002"
+                               disabled="@openingConversation"
+                               @bind="newReceiver"
+                               @bind:event="oninput"
+                               @onkeydown="HandleNewConversationKeyDown" />
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(newReceiver) &&
+                         string.Equals(
+                             CleanExtension(newReceiver),
+                             CurrentExtension,
+                             StringComparison.OrdinalIgnoreCase))
+                    {
+                        <p class="field-validation-error">
+                            You cannot message your own extension.
+                        </p>
+                    }
+
+                    <label for="firstMessage">
+                        First message
+                        <span class="optional-label">Optional</span>
+                    </label>
+
+                    <textarea id="firstMessage"
+                              placeholder="Write an optional first message"
+                              disabled="@openingConversation"
+                              @bind="newMessageBody"
+                              @bind:event="oninput">
+                    </textarea>
+
+                    <small class="field-help">
+                        You can leave the message blank and open the
+                        conversation first.
+                    </small>
+                </div>
+
+                <footer class="message-modal-footer">
+                    <button type="button"
+                            disabled="@openingConversation"
+                            @onclick="CancelNewConversation">
+                        Cancel
+                    </button>
+
+                    <button type="button"
+                            class="primary"
+                            disabled="@(!CanOpenNewConversation)"
+                            @onclick="StartConversationAsync">
+
+                        @if (openingConversation)
+                        {
+                            <span class="button-spinner"></span>
+                            <span>Opening…</span>
+                        }
+                        else
+                        {
+                            <span>Open conversation</span>
+                            <span aria-hidden="true">→</span>
+                        }
+                    </button>
+                </footer>
+
+            </section>
+
+        </div>
+    }
+
+    <!-- =====================================================
+         TOAST STATUS
+         ===================================================== -->
+    @if (!string.IsNullOrWhiteSpace(status))
+    {
+        <div class="message-toast @(statusIsError ? "error" : "success")"
+             role="status">
+
+            <span class="message-toast-icon">
+                @(statusIsError ? "!" : "✓")
+            </span>
+
+            <span class="message-toast-content">
+                <strong>
+                    @(statusIsError ? "Messaging error" : "SIPCore")
+                </strong>
+
+                <span>@status</span>
+            </span>
+
+            <button type="button"
+                    title="Dismiss"
+                    aria-label="Dismiss notification"
+                    @onclick="ClearStatus">
+                ×
+            </button>
+        </div>
+    }
+
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "extension")]
+    public string? ExtensionFromQuery { get; set; }
+
+    private readonly CancellationTokenSource pageStop = new();
+
+    private readonly JsonSerializerOptions jsonOptions =
+        new(JsonSerializerDefaults.Web)
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+    private LocalChatState localState = new();
+
+    private List<RemoteChatMessage> messages = [];
+    private List<ExtensionDto> contacts = [];
+
+    private LocalConversation? selectedConversation;
+    private RemoteChatMessage? replyingTo;
+
+    private string conversationSearch = string.Empty;
+    private string conversationFilter = "All";
+    private string composerBody = string.Empty;
+    private string newReceiver = string.Empty;
+    private string newMessageBody = string.Empty;
+    private string status = string.Empty;
+
+    private string? reactionMessageId;
+
+    private bool loadingLocalState = true;
+    private bool loadingMessages;
+    private bool sendingMessage;
+    private bool openingConversation;
+    private bool showNewConversation;
+    private bool statusIsError;
+    private bool disposed;
+    private bool mobileChatOpen;
+
+    private bool isRecording;
+    private bool uploadingMedia;
+    private int recordingSeconds;
+    private string mediaOperationText = string.Empty;
+
+    private PeriodicTimer? recordingTimer;
+    private Task? recordingTimerTask;
+
+    private const long MaximumAttachmentSize =
+        50L * 1024L * 1024L;
+
+    private const int MaximumVoiceBytes =
+        25 * 1024 * 1024;
+
+    private bool chatScrollBound;
+    private bool isChatNearBottom = true;
+    private bool pendingScrollToLatest;
+    private bool forceNextScroll;
+    private int unseenMessageCount;
+    private string? boundConversationExtension;
+
+    private DotNetObjectReference<object>? chatScrollReference;
+
+    private PeriodicTimer? refreshTimer;
+    private Task? refreshTask;
+
+    private static readonly string[] Reactions =
+    [
+        "👍",
+        "❤️",
+        "😂",
+        "🎉",
+        "😮",
+        "🙏"
+    ];
+
+    private string CurrentExtension =>
+        CleanExtension(
+            State.Session.Extension ?? string.Empty);
+
+    private string StorageKey =>
+        $"sipcore.desktop.chat.{CurrentExtension}";
+
+    private bool ShowMobileChat =>
+        mobileChatOpen &&
+        selectedConversation is not null;
+
+    private bool ShowScrollToLatestButton =>
+        selectedConversation is not null &&
+        messages.Count > 0 &&
+        !isChatNearBottom;
+
+    private int TotalUnreadCount =>
+        localState.Conversations.Sum(
+            conversation =>
+                Math.Max(
+                    0,
+                    conversation.UnreadCount));
+
+    private IReadOnlyList<LocalConversation>
+        FilteredConversations =>
+            localState.Conversations
+                .Where(MatchesConversationFilter)
+                .Where(MatchesConversationSearch)
+                .OrderByDescending(
+                    item => item.LastMessageAt)
+                .ToList();
+
+    private bool CanSendMessage =>
+        selectedConversation is not null &&
+        !sendingMessage &&
+        !uploadingMedia &&
+        !isRecording &&
+        !string.IsNullOrWhiteSpace(
+            composerBody);
+
+    private bool CanOpenNewConversation =>
+        !openingConversation &&
+        !string.IsNullOrWhiteSpace(
+            newReceiver) &&
+        !string.Equals(
+            CleanExtension(newReceiver),
+            CurrentExtension,
+            StringComparison.OrdinalIgnoreCase);
+
+    protected override async Task OnAfterRenderAsync(
+        bool firstRender)
+    {
+        if (firstRender)
+        {
+            chatScrollReference =
+                DotNetObjectReference.Create<object>(this);
+
+            await LoadLocalStateAsync();
+            await LoadContactsAsync();
+
+            if (!string.IsNullOrWhiteSpace(
+                ExtensionFromQuery))
+            {
+                await OpenConversationAsync(
+                    ExtensionFromQuery);
+            }
+
+            refreshTimer =
+                new PeriodicTimer(
+                    TimeSpan.FromSeconds(5));
+
+            refreshTask =
+                RefreshLoopAsync(
+                    pageStop.Token);
+
+            await InvokeAsync(StateHasChanged);
+        }
+
+        await EnsureChatScrollBindingAsync();
+
+        if (pendingScrollToLatest &&
+            selectedConversation is not null)
+        {
+            var useInstantScroll =
+                forceNextScroll;
+
+            pendingScrollToLatest = false;
+            forceNextScroll = false;
+
+            await ScrollToLatestAsync(
+                smooth: !useInstantScroll);
+        }
+    }
+
+    private async Task LoadLocalStateAsync()
+    {
+        loadingLocalState = true;
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(
+                CurrentExtension))
+            {
+                ShowError(
+                    "Your extension is not available.");
+
+                return;
+            }
+
+            var json =
+                await JS.InvokeAsync<string?>(
+                    "localStorage.getItem",
+                    StorageKey);
+
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                localState =
+                    JsonSerializer.Deserialize<LocalChatState>(
+                        json,
+                        jsonOptions)
+                    ?? new LocalChatState();
+            }
+
+            localState.Conversations ??= [];
+
+            localState.Messages ??=
+                new Dictionary<
+                    string,
+                    List<RemoteChatMessage>>(
+                    StringComparer.OrdinalIgnoreCase);
+
+            NormalizeLocalState();
+
+            ClearStatus();
+        }
+        catch (Exception exception)
+        {
+            localState =
+                new LocalChatState();
+
+            ShowError(
+                $"Local conversations could not be loaded: " +
+                $"{exception.Message}");
+        }
+        finally
+        {
+            loadingLocalState = false;
+        }
+    }
+
+    private async Task LoadContactsAsync()
+    {
+        if (string.IsNullOrWhiteSpace(
+            CurrentExtension))
+        {
+            contacts = [];
+            return;
+        }
+
+        try
+        {
+            contacts =
+                await Api.GetExtensionsAsync(
+                    CurrentExtension);
+
+            contacts ??= [];
+
+            ApplyContactDetailsToConversations();
+
+            await SaveLocalStateAsync();
+        }
+        catch
+        {
+            /*
+             * Messaging must remain available even when the
+             * contact directory is temporarily unavailable.
+             * Existing locally cached names are preserved.
+             */
+            contacts = [];
+        }
+    }
+
+    private void ApplyContactDetailsToConversations()
+    {
+        foreach (var conversation in
+                 localState.Conversations)
+        {
+            ApplyContactDetails(
+                conversation);
+        }
+
+        if (selectedConversation is not null)
+        {
+            ApplyContactDetails(
+                selectedConversation);
+        }
+    }
+
+    private void ApplyContactDetails(
+        LocalConversation conversation)
+    {
+        var contact =
+            FindContact(
+                conversation.Extension);
+
+        if (contact is null)
+        {
+            if (string.IsNullOrWhiteSpace(
+                conversation.DisplayName))
+            {
+                conversation.DisplayName =
+                    conversation.Extension;
+            }
+
+            return;
+        }
+
+        conversation.DisplayName =
+            ContactDisplayName(
+                contact);
+
+        conversation.CompanyId =
+            contact.CompanyId;
+
+        conversation.CompanyName =
+            contact.CompanyName ?? string.Empty;
+
+        conversation.IsExternal =
+            contact.IsExternal;
+
+        conversation.IsOnline =
+            contact.IsOnline;
+
+        conversation.Status =
+            string.IsNullOrWhiteSpace(
+                contact.Status)
+                ? "Offline"
+                : contact.Status;
+    }
+
+    private ExtensionDto? FindContact(
+        string? extension)
+    {
+        var cleanExtension =
+            CleanExtension(
+                extension);
+
+        if (string.IsNullOrWhiteSpace(
+            cleanExtension))
+        {
+            return null;
+        }
+
+        return contacts.FirstOrDefault(
+            contact =>
+                string.Equals(
+                    CleanExtension(
+                        contact.Extension),
+                    cleanExtension,
+                    StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string ContactDisplayName(
+        ExtensionDto contact)
+    {
+        return string.IsNullOrWhiteSpace(
+            contact.Name)
+            ? contact.Extension
+            : contact.Name.Trim();
+    }
+
+    private async Task SaveLocalStateAsync()
+    {
+        if (disposed ||
+            string.IsNullOrWhiteSpace(
+                CurrentExtension))
+        {
+            return;
+        }
+
+        try
+        {
+            var json =
+                JsonSerializer.Serialize(
+                    localState,
+                    jsonOptions);
+
+            await JS.InvokeVoidAsync(
+                "localStorage.setItem",
+                StorageKey,
+                json);
+        }
+        catch
+        {
+            // Middleware remains authoritative when local cache
+            // persistence is temporarily unavailable.
+        }
+    }
+
+    private void NormalizeLocalState()
+    {
+        localState.Conversations =
+            localState.Conversations
+                .Where(item =>
+                    !string.IsNullOrWhiteSpace(
+                        item.Extension))
+                .GroupBy(
+                    item =>
+                        CleanExtension(
+                            item.Extension),
+                    StringComparer.OrdinalIgnoreCase)
+                .Select(group =>
+                    group
+                        .OrderByDescending(
+                            item =>
+                                item.LastMessageAt)
+                        .First())
+                .ToList();
+
+        var normalizedMessages =
+            new Dictionary<
+                string,
+                List<RemoteChatMessage>>(
+                StringComparer.OrdinalIgnoreCase);
+
+        foreach (var entry in localState.Messages)
+        {
+            var extension =
+                CleanExtension(entry.Key);
+
+            if (string.IsNullOrWhiteSpace(
+                extension))
+            {
+                continue;
+            }
+
+            normalizedMessages[extension] =
+                entry.Value
+                    .Where(message =>
+                        !string.IsNullOrWhiteSpace(
+                            message.MessageId))
+                    .GroupBy(
+                        message =>
+                            message.MessageId,
+                        StringComparer.OrdinalIgnoreCase)
+                    .Select(group =>
+                        group.Last())
+                    .OrderBy(
+                        message =>
+                            ParseMessageTime(
+                                message.SentAt))
+                    .ToList();
+        }
+
+        localState.Messages =
+            normalizedMessages;
+    }
+
+    private bool MatchesConversationFilter(
+        LocalConversation conversation)
+    {
+        return conversationFilter switch
+        {
+            "Unread" =>
+                conversation.UnreadCount > 0,
+
+            _ => true
+        };
+    }
+
+    private bool MatchesConversationSearch(
+        LocalConversation conversation)
+    {
+        if (string.IsNullOrWhiteSpace(
+            conversationSearch))
+        {
+            return true;
+        }
+
+        var value =
+            conversationSearch.Trim();
+
+        return conversation.Extension.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               conversation.DisplayName.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               conversation.LastMessage.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               conversation.CompanyName.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsSelected(
+        LocalConversation conversation)
+    {
+        return selectedConversation is not null &&
+               string.Equals(
+                   selectedConversation.Extension,
+                   conversation.Extension,
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void SetConversationFilter(
+        string filter)
+    {
+        conversationFilter =
+            filter;
+    }
+
+    private void ClearConversationSearch()
+    {
+        conversationSearch =
+            string.Empty;
+    }
+
+    private void ShowNewConversation()
+    {
+        showNewConversation = true;
+
+        newReceiver =
+            string.Empty;
+
+        newMessageBody =
+            string.Empty;
+
+        ClearStatus();
+    }
+
+    private void CancelNewConversation()
+    {
+        showNewConversation = false;
+
+        newReceiver =
+            string.Empty;
+
+        newMessageBody =
+            string.Empty;
+    }
+
+    private void ReturnToConversationList()
+    {
+        mobileChatOpen =
+            false;
+    }
+
+    private async Task StartConversationAsync()
+    {
+        var extension =
+            CleanExtension(newReceiver);
+
+        if (string.IsNullOrWhiteSpace(
+            extension))
+        {
+            ShowError(
+                "Enter a receiver extension.");
+
+            return;
+        }
+
+        if (string.Equals(
+            extension,
+            CurrentExtension,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            ShowError(
+                "You cannot message your own extension.");
+
+            return;
+        }
+
+        openingConversation = true;
+
+        try
+        {
+            var firstMessage =
+                newMessageBody.Trim();
+
+            await OpenConversationAsync(
+                extension);
+
+            showNewConversation =
+                false;
+
+            newReceiver =
+                string.Empty;
+
+            newMessageBody =
+                string.Empty;
+
+            if (!string.IsNullOrWhiteSpace(
+                firstMessage))
+            {
+                composerBody =
+                    firstMessage;
+
+                await SendMessageAsync();
+            }
+        }
+        finally
+        {
+            openingConversation =
+                false;
+        }
+    }
+
+    private async Task OpenConversationAsync(
+        string extension)
+    {
+        var cleanExtension =
+            CleanExtension(extension);
+
+        if (string.IsNullOrWhiteSpace(
+            cleanExtension))
+        {
+            ShowError(
+                "Enter a valid extension.");
+
+            return;
+        }
+
+        if (string.Equals(
+            cleanExtension,
+            CurrentExtension,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            ShowError(
+                "You cannot message your own extension.");
+
+            return;
+        }
+
+        selectedConversation =
+            FindConversation(cleanExtension)
+            ?? CreateConversation(
+                cleanExtension);
+
+        ApplyContactDetails(
+            selectedConversation);
+
+        selectedConversation.UnreadCount =
+            0;
+
+        showNewConversation =
+            false;
+
+        mobileChatOpen =
+            true;
+
+        replyingTo =
+            null;
+
+        reactionMessageId =
+            null;
+
+        composerBody =
+            string.Empty;
+
+        unseenMessageCount = 0;
+        isChatNearBottom = true;
+        chatScrollBound = false;
+        boundConversationExtension = null;
+
+        RequestScrollToLatest(
+            force: true);
+
+        LoadCachedMessages(
+            cleanExtension);
+
+        await SaveLocalStateAsync();
+
+        await SynchronizeConversationAsync(
+            cleanExtension,
+            markRead: true);
+
+        RequestScrollToLatest(
+            force: true);
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshSelectedConversationAsync()
+    {
+        if (selectedConversation is null)
+        {
+            return;
+        }
+
+        await SynchronizeConversationAsync(
+            selectedConversation.Extension,
+            markRead: true);
+    }
+
+    private async Task SynchronizeConversationAsync(
+        string otherExtension,
+        bool markRead)
+    {
+        if (loadingMessages)
+        {
+            return;
+        }
+
+        loadingMessages = true;
+
+        try
+        {
+            var cleanOther =
+                CleanExtension(otherExtension);
+
+            var previousLatestMessageId =
+                GetCachedMessages(cleanOther)
+                    .LastOrDefault()?.MessageId;
+
+            var remoteMessages =
+                await Api.GetConversationAsync(
+                    CurrentExtension,
+                    cleanOther,
+                    pageStop.Token);
+
+            remoteMessages =
+                remoteMessages
+                    .Where(message =>
+                        !string.IsNullOrWhiteSpace(
+                            message.MessageId))
+                    .GroupBy(
+                        message =>
+                            message.MessageId,
+                        StringComparer.OrdinalIgnoreCase)
+                    .Select(group =>
+                        group.Last())
+                    .OrderBy(
+                        message =>
+                            ParseMessageTime(
+                                message.SentAt))
+                    .ToList();
+
+            localState.Messages[cleanOther] =
+                remoteMessages;
+
+            if (markRead)
+            {
+                await UpdateIncomingStatusesAsync(
+                    remoteMessages);
+            }
+
+            UpdateConversationSummary(
+                cleanOther,
+                remoteMessages,
+                markRead);
+
+            if (selectedConversation is not null &&
+                string.Equals(
+                    selectedConversation.Extension,
+                    cleanOther,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                selectedConversation =
+                    FindConversation(
+                        cleanOther);
+
+                messages =
+                    remoteMessages.ToList();
+
+                var latestMessage =
+                    remoteMessages.LastOrDefault();
+
+                var hasNewLatestMessage =
+                    latestMessage is not null &&
+                    !string.Equals(
+                        latestMessage.MessageId,
+                        previousLatestMessageId,
+                        StringComparison.OrdinalIgnoreCase);
+
+                if (hasNewLatestMessage)
+                {
+                    var isIncomingMessage =
+                        latestMessage is not null &&
+                        !IsSentByCurrentUser(
+                            latestMessage);
+
+                    /*
+                     * previousLatestMessageId is empty during the
+                     * initial history load. Do not play a tone for
+                     * messages that already existed before opening
+                     * the conversation.
+                     */
+                    var isInitialConversationLoad =
+                        string.IsNullOrWhiteSpace(
+                            previousLatestMessageId);
+
+                    if (isIncomingMessage &&
+                        !isInitialConversationLoad)
+                    {
+                        try
+                        {
+                            await SoundService
+                                .PlayMessageToneAsync(
+                                    pageStop.Token);
+                        }
+                        catch
+                        {
+                            /*
+                             * Notification audio must never prevent
+                             * messages from being synchronized.
+                             */
+                        }
+                    }
+
+                    if (isChatNearBottom ||
+                        IsSentByCurrentUser(latestMessage!))
+                    {
+                        RequestScrollToLatest();
+                    }
+                    else
+                    {
+                        unseenMessageCount =
+                            Math.Min(
+                                999,
+                                unseenMessageCount + 1);
+                    }
+                }
+                else if (forceNextScroll)
+                {
+                    RequestScrollToLatest(
+                        force: true);
+                }
+            }
+
+            await SaveLocalStateAsync();
+
+            ClearStatus();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            ShowError(
+                exception.Message);
+        }
+        finally
+        {
+            loadingMessages = false;
+
+            if (!disposed)
+            {
+                await InvokeAsync(
+                    StateHasChanged);
+            }
+        }
+    }
+
+    private async Task UpdateIncomingStatusesAsync(
+        IEnumerable<RemoteChatMessage> remoteMessages)
+    {
+        foreach (var message in remoteMessages)
+        {
+            if (message.IsDeleted ||
+                !string.Equals(
+                    CleanExtension(
+                        message.ReceiverExtension),
+                    CurrentExtension,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (string.Equals(
+                    message.Status,
+                    "Sent",
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    await Api.MarkMessageDeliveredAsync(
+                        new MessageStatusActionRequest
+                        {
+                            MessageId =
+                                message.MessageId,
+
+                            ActorExtension =
+                                CurrentExtension
+                        },
+                        pageStop.Token);
+
+                    message.Status =
+                        "Delivered";
+                }
+
+                if (!string.Equals(
+                    message.Status,
+                    "Read",
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    await Api.MarkMessageReadAsync(
+                        new MessageStatusActionRequest
+                        {
+                            MessageId =
+                                message.MessageId,
+
+                            ActorExtension =
+                                CurrentExtension
+                        },
+                        pageStop.Token);
+
+                    message.Status =
+                        "Read";
+                }
+            }
+            catch
+            {
+                // Continue processing the remaining messages.
+            }
+        }
+    }
+
+    private async Task SendMessageAsync()
+    {
+        var body =
+            composerBody.Trim();
+
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return;
+        }
+
+        await SendPreparedMessageAsync(
+            body,
+            clearComposer: true);
+    }
+
+    private async Task SendPreparedMessageAsync(
+        string body,
+        bool clearComposer)
+    {
+        if (selectedConversation is null ||
+            string.IsNullOrWhiteSpace(body))
+        {
+            return;
+        }
+
+        sendingMessage =
+            true;
+
+        ClearStatus();
+
+        var otherExtension =
+            selectedConversation.Extension;
+
+        var messageId =
+            Guid.NewGuid()
+                .ToString("N");
+
+        var optimisticMessage =
+            new RemoteChatMessage
+            {
+                MessageId =
+                    messageId,
+
+                ConversationId =
+                    GetConversationId(
+                        CurrentExtension,
+                        otherExtension),
+
+                SenderExtension =
+                    CurrentExtension,
+
+                ReceiverExtension =
+                    otherExtension,
+
+                Body =
+                    body,
+
+                Status =
+                    "Sending",
+
+                IsDeleted =
+                    false,
+
+                Reaction =
+                    null,
+
+                ReplyToId =
+                    replyingTo?.MessageId,
+
+                ReplyPreview =
+                    replyingTo is null
+                        ? null
+                        : BuildReplyPreview(
+                            replyingTo),
+
+                SentAt =
+                    DateTimeOffset.UtcNow
+                        .ToString("O")
+            };
+
+        AddOrUpdateCachedMessage(
+            otherExtension,
+            optimisticMessage);
+
+        if (clearComposer)
+        {
+            composerBody =
+                string.Empty;
+        }
+
+        replyingTo =
+            null;
+
+        UpdateConversationSummary(
+            otherExtension,
+            GetCachedMessages(
+                otherExtension),
+            markRead: true);
+
+        messages =
+            GetCachedMessages(
+                otherExtension);
+
+        unseenMessageCount = 0;
+
+        RequestScrollToLatest(
+            force: true);
+
+        await SaveLocalStateAsync();
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            await Api.SaveChatMessageAsync(
+                new SaveChatMessageRequest
+                {
+                    MessageId =
+                        messageId,
+
+                    ConversationId =
+                        GetConversationId(
+                            CurrentExtension,
+                            otherExtension),
+
+                    SenderExtension =
+                        CurrentExtension,
+
+                    ReceiverExtension =
+                        otherExtension,
+
+                    Body =
+                        body,
+
+                    Status =
+                        "Sent",
+
+                    IsDeleted =
+                        false,
+
+                    Reaction =
+                        null,
+
+                    ReplyToId =
+                        optimisticMessage.ReplyToId,
+
+                    ReplyPreview =
+                        optimisticMessage.ReplyPreview
+                },
+                pageStop.Token);
+
+            optimisticMessage.Status =
+                "Sent";
+
+            AddOrUpdateCachedMessage(
+                otherExtension,
+                optimisticMessage);
+
+            await SynchronizeConversationAsync(
+                otherExtension,
+                markRead: true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            optimisticMessage.Status =
+                "Failed";
+
+            AddOrUpdateCachedMessage(
+                otherExtension,
+                optimisticMessage);
+
+            messages =
+                GetCachedMessages(
+                    otherExtension);
+
+            UpdateConversationSummary(
+                otherExtension,
+                messages,
+                markRead: true);
+
+            await SaveLocalStateAsync();
+
+            ShowError(
+                exception.Message);
+        }
+        finally
+        {
+            sendingMessage =
+                false;
+        }
+    }
+
+    private async Task HandleAttachmentSelectedAsync(
+        InputFileChangeEventArgs args)
+    {
+        if (selectedConversation is null ||
+            uploadingMedia ||
+            args.FileCount == 0)
+        {
+            return;
+        }
+
+        var file =
+            args.File;
+
+        uploadingMedia =
+            true;
+
+        mediaOperationText =
+            $"Uploading {file.Name}…";
+
+        ClearStatus();
+
+        try
+        {
+            if (file.Size > MaximumAttachmentSize)
+            {
+                throw new InvalidOperationException(
+                    "Attachments cannot exceed 50 MB.");
+            }
+
+            var uploaded =
+                await Api.UploadAttachmentAsync(
+                    file,
+                    pageStop.Token);
+
+            ValidateMediaUpload(
+                uploaded);
+
+            var mediaBody =
+                BuildMediaBody(
+                    "attachment",
+                    uploaded);
+
+            await SendPreparedMessageAsync(
+                mediaBody,
+                clearComposer: false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            ShowError(
+                $"Attachment could not be sent: {exception.Message}");
+        }
+        finally
+        {
+            uploadingMedia =
+                false;
+
+            mediaOperationText =
+                string.Empty;
+
+            await InvokeAsync(
+                StateHasChanged);
+        }
+    }
+
+    private async Task ToggleVoiceRecordingAsync()
+    {
+        if (isRecording)
+        {
+            await StopAndSendVoiceRecordingAsync();
+            return;
+        }
+
+        await StartVoiceRecordingAsync();
+    }
+
+    private async Task StartVoiceRecordingAsync()
+    {
+        if (selectedConversation is null ||
+            uploadingMedia ||
+            sendingMessage)
+        {
+            return;
+        }
+
+        ClearStatus();
+
+        try
+        {
+            await JS.InvokeAsync<bool>(
+                "sipcoreMedia.startRecording");
+
+            recordingSeconds =
+                0;
+
+            isRecording =
+                true;
+
+            recordingTimer?.Dispose();
+
+            recordingTimer =
+                new PeriodicTimer(
+                    TimeSpan.FromSeconds(1));
+
+            recordingTimerTask =
+                RunRecordingTimerAsync(
+                    recordingTimer,
+                    pageStop.Token);
+
+            await InvokeAsync(
+                StateHasChanged);
+        }
+        catch (Exception exception)
+        {
+            isRecording =
+                false;
+
+            ShowError(
+                $"Microphone recording could not start: {exception.Message}");
+        }
+    }
+
+    private async Task RunRecordingTimerAsync(
+        PeriodicTimer timer,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (await timer.WaitForNextTickAsync(
+                       cancellationToken))
+            {
+                recordingSeconds++;
+
+                if (recordingSeconds >= 300)
+                {
+                    await InvokeAsync(
+                        StopAndSendVoiceRecordingAsync);
+
+                    return;
+                }
+
+                await InvokeAsync(
+                    StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task StopAndSendVoiceRecordingAsync()
+    {
+        if (!isRecording ||
+            uploadingMedia)
+        {
+            return;
+        }
+
+        uploadingMedia =
+            true;
+
+        mediaOperationText =
+            "Preparing voice note…";
+
+        StopRecordingTimer();
+
+        try
+        {
+            var recording =
+                await JS.InvokeAsync<VoiceRecordingResult?>(
+                    "sipcoreMedia.stopRecording");
+
+            isRecording =
+                false;
+
+            if (recording is null ||
+                string.IsNullOrWhiteSpace(
+                    recording.Base64))
+            {
+                throw new InvalidOperationException(
+                    "The recorder returned an empty voice note.");
+            }
+
+            var normalizedBase64 =
+                NormalizeRecordedBase64(
+                    recording.Base64);
+
+            var bytes =
+                Convert.FromBase64String(
+                    normalizedBase64);
+
+            if (bytes.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    "The recorded voice note is empty.");
+            }
+
+            if (bytes.Length > MaximumVoiceBytes)
+            {
+                throw new InvalidOperationException(
+                    "Voice notes cannot exceed 25 MB.");
+            }
+
+            mediaOperationText =
+                "Uploading voice note…";
+
+            var voiceFileName =
+                string.IsNullOrWhiteSpace(
+                    recording.FileName)
+                    ? $"voice-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}.wav"
+                    : Path.ChangeExtension(
+                        recording.FileName,
+                        ".wav");
+
+            var uploaded =
+                await Api.UploadVoiceBytesAsync(
+                    bytes,
+                    voiceFileName,
+                    "audio/wav",
+                    pageStop.Token);
+
+            ValidateMediaUpload(
+                uploaded);
+
+            var mediaBody =
+                BuildMediaBody(
+                    "voice",
+                    uploaded);
+
+            await SendPreparedMessageAsync(
+                mediaBody,
+                clearComposer: false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            isRecording =
+                false;
+
+            ShowError(
+                $"Voice note could not be sent: {exception.Message}");
+        }
+        finally
+        {
+            uploadingMedia =
+                false;
+
+            mediaOperationText =
+                string.Empty;
+
+            recordingSeconds =
+                0;
+
+            await InvokeAsync(
+                StateHasChanged);
+        }
+    }
+
+    private async Task CancelVoiceRecordingAsync()
+    {
+        StopRecordingTimer();
+
+        try
+        {
+            await JS.InvokeVoidAsync(
+                "sipcoreMedia.cancelRecording");
+        }
+        catch
+        {
+        }
+
+        isRecording =
+            false;
+
+        uploadingMedia =
+            false;
+
+        recordingSeconds =
+            0;
+
+        mediaOperationText =
+            string.Empty;
+
+        await InvokeAsync(
+            StateHasChanged);
+    }
+
+    private void StopRecordingTimer()
+    {
+        recordingTimer?.Dispose();
+        recordingTimer =
+            null;
+
+        recordingTimerTask =
+            null;
+    }
+
+    private async Task OpenMediaAsync(
+        string url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync(
+                "sipcoreMedia.openUrl",
+                url);
+        }
+        catch (Exception exception)
+        {
+            ShowError(
+                $"The attachment could not be opened: {exception.Message}");
+        }
+    }
+
+    private static string NormalizeRecordedBase64(
+        string value)
+    {
+        var normalized =
+            value?.Trim()
+            ?? string.Empty;
+
+        var commaIndex =
+            normalized.IndexOf(',');
+
+        if (normalized.StartsWith(
+                "data:",
+                StringComparison.OrdinalIgnoreCase) &&
+            commaIndex >= 0)
+        {
+            normalized =
+                normalized[(commaIndex + 1)..];
+        }
+
+        normalized =
+            normalized
+                .Replace(
+                    "\r",
+                    string.Empty)
+                .Replace(
+                    "\n",
+                    string.Empty)
+                .Replace(
+                    " ",
+                    string.Empty);
+
+        if (string.IsNullOrWhiteSpace(
+            normalized))
+        {
+            throw new InvalidOperationException(
+                "The recorded voice note did not contain valid audio data.");
+        }
+
+        return normalized;
+    }
+
+    private static void ValidateMediaUpload(
+        MediaUploadResult uploaded)
+    {
+        if (uploaded is null ||
+            !uploaded.Success ||
+            string.IsNullOrWhiteSpace(
+                uploaded.Url))
+        {
+            throw new InvalidOperationException(
+                "The media server did not return a valid file URL.");
+        }
+    }
+
+    private static string BuildMediaBody(
+        string mediaType,
+        MediaUploadResult uploaded)
+    {
+        var safeType =
+            string.Equals(
+                mediaType,
+                "voice",
+                StringComparison.OrdinalIgnoreCase)
+                ? "voice"
+                : "attachment";
+
+        var safeUrl =
+            SanitizeProtocolValue(
+                uploaded.Url);
+
+        var safeFileName =
+            SanitizeProtocolValue(
+                CleanMediaFileName(
+                    uploaded.FileName));
+
+        var safeMimeType =
+            SanitizeProtocolValue(
+                uploaded.MimeType);
+
+        return
+            $"SIPCORE_MEDIA|{safeType}|{safeUrl}|{safeFileName}|{safeMimeType}";
+    }
+
+    private static string SanitizeProtocolValue(
+        string? value)
+    {
+        return (value ?? string.Empty)
+            .Replace("|", "_")
+            .Replace("\r", string.Empty)
+            .Replace("\n", string.Empty)
+            .Trim();
+    }
+
+    private async Task DeleteMessageAsync(
+        RemoteChatMessage message)
+    {
+        if (message.IsDeleted)
+        {
+            return;
+        }
+
+        try
+        {
+            await Api.DeleteMessageAsync(
+                new MessageActionRequest
+                {
+                    MessageId =
+                        message.MessageId
+                },
+                pageStop.Token);
+
+            message.IsDeleted =
+                true;
+
+            message.Body =
+                string.Empty;
+
+            if (selectedConversation is not null)
+            {
+                AddOrUpdateCachedMessage(
+                    selectedConversation.Extension,
+                    message);
+
+                await SynchronizeConversationAsync(
+                    selectedConversation.Extension,
+                    markRead: true);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            ShowError(
+                exception.Message);
+        }
+    }
+
+    private async Task ReactToMessageAsync(
+        RemoteChatMessage message,
+        string reaction)
+    {
+        reactionMessageId =
+            null;
+
+        try
+        {
+            await Api.ReactToMessageAsync(
+                new ReactionRequest
+                {
+                    MessageId =
+                        message.MessageId,
+
+                    Reaction =
+                        reaction
+                },
+                pageStop.Token);
+
+            message.Reaction =
+                reaction;
+
+            if (selectedConversation is not null)
+            {
+                AddOrUpdateCachedMessage(
+                    selectedConversation.Extension,
+                    message);
+
+                await SaveLocalStateAsync();
+
+                await SynchronizeConversationAsync(
+                    selectedConversation.Extension,
+                    markRead: true);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            ShowError(
+                exception.Message);
+        }
+    }
+
+    private void AddOrUpdateCachedMessage(
+        string otherExtension,
+        RemoteChatMessage message)
+    {
+        var extension =
+            CleanExtension(otherExtension);
+
+        var cached =
+            GetCachedMessages(
+                extension);
+
+        var existingIndex =
+            cached.FindIndex(item =>
+                string.Equals(
+                    item.MessageId,
+                    message.MessageId,
+                    StringComparison.OrdinalIgnoreCase));
+
+        if (existingIndex >= 0)
+        {
+            cached[existingIndex] =
+                message;
+        }
+        else
+        {
+            cached.Add(
+                message);
+        }
+
+        localState.Messages[extension] =
+            cached
+                .OrderBy(item =>
+                    ParseMessageTime(
+                        item.SentAt))
+                .ToList();
+    }
+
+    private List<RemoteChatMessage>
+        GetCachedMessages(
+            string extension)
+    {
+        var cleanExtension =
+            CleanExtension(extension);
+
+        if (!localState.Messages.TryGetValue(
+                cleanExtension,
+                out var cached))
+        {
+            return [];
+        }
+
+        return cached
+            .OrderBy(item =>
+                ParseMessageTime(
+                    item.SentAt))
+            .ToList();
+    }
+
+    private void LoadCachedMessages(
+        string extension)
+    {
+        messages =
+            GetCachedMessages(
+                extension);
+    }
+
+    private void UpdateConversationSummary(
+        string otherExtension,
+        IReadOnlyList<RemoteChatMessage> conversationMessages,
+        bool markRead)
+    {
+        var extension =
+            CleanExtension(otherExtension);
+
+        var conversation =
+            FindConversation(extension)
+            ?? CreateConversation(extension);
+
+        ApplyContactDetails(
+            conversation);
+
+        var latest =
+            conversationMessages
+                .OrderByDescending(
+                    message =>
+                        ParseMessageTime(
+                            message.SentAt))
+                .FirstOrDefault();
+
+        if (latest is not null)
+        {
+            conversation.LastMessage =
+                latest.IsDeleted
+                    ? "Message deleted"
+                    : MessagePreview(
+                        latest);
+
+            conversation.LastMessageAt =
+                ParseMessageTime(
+                    latest.SentAt);
+
+            conversation.LastMessageWasMine =
+                IsSentByCurrentUser(
+                    latest);
+        }
+
+        conversation.UnreadCount =
+            markRead
+                ? 0
+                : conversationMessages.Count(
+                    message =>
+                        !message.IsDeleted &&
+                        string.Equals(
+                            CleanExtension(
+                                message.ReceiverExtension),
+                            CurrentExtension,
+                            StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(
+                            message.Status,
+                            "Read",
+                            StringComparison.OrdinalIgnoreCase));
+
+        UpsertConversation(
+            conversation);
+    }
+
+    private LocalConversation CreateConversation(
+        string extension)
+    {
+        var cleanExtension =
+            CleanExtension(extension);
+
+        var conversation =
+            new LocalConversation
+            {
+                Extension =
+                    cleanExtension,
+
+                DisplayName =
+                    cleanExtension,
+
+                LastMessage =
+                    string.Empty,
+
+                LastMessageAt =
+                    DateTimeOffset.UtcNow,
+
+                LastMessageWasMine =
+                    false,
+
+                UnreadCount =
+                    0,
+
+                IsOnline =
+                    false,
+
+                Status =
+                    "Unknown"
+            };
+
+        ApplyContactDetails(
+            conversation);
+
+        UpsertConversation(
+            conversation);
+
+        return conversation;
+    }
+
+    private LocalConversation? FindConversation(
+        string extension)
+    {
+        var cleanExtension =
+            CleanExtension(extension);
+
+        return localState.Conversations
+            .FirstOrDefault(item =>
+                string.Equals(
+                    CleanExtension(
+                        item.Extension),
+                    cleanExtension,
+                    StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void UpsertConversation(
+        LocalConversation conversation)
+    {
+        var existingIndex =
+            localState.Conversations.FindIndex(
+                item =>
+                    string.Equals(
+                        CleanExtension(
+                            item.Extension),
+                        CleanExtension(
+                            conversation.Extension),
+                        StringComparison.OrdinalIgnoreCase));
+
+        if (existingIndex >= 0)
+        {
+            localState.Conversations[existingIndex] =
+                conversation;
+        }
+        else
+        {
+            localState.Conversations.Add(
+                conversation);
+        }
+    }
+
+    private async Task RefreshLoopAsync(
+        CancellationToken cancellationToken)
+    {
+        if (refreshTimer is null)
+        {
+            return;
+        }
+
+        try
+        {
+            while (await refreshTimer.WaitForNextTickAsync(
+                       cancellationToken))
+            {
+                if (selectedConversation is null ||
+                    loadingMessages ||
+                    sendingMessage)
+                {
+                    continue;
+                }
+
+                await InvokeAsync(
+                    async () =>
+                    {
+                        await SynchronizeConversationAsync(
+                            selectedConversation.Extension,
+                            markRead: true);
+                    });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task EnsureChatScrollBindingAsync()
+    {
+        if (disposed ||
+            selectedConversation is null ||
+            chatScrollReference is null)
+        {
+            return;
+        }
+
+        var selectedExtension =
+            CleanExtension(
+                selectedConversation.Extension);
+
+        if (chatScrollBound &&
+            string.Equals(
+                boundConversationExtension,
+                selectedExtension,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync(
+                "sipcoreMessages.bindScrollContainer",
+                "chat-message-area",
+                chatScrollReference);
+
+            chatScrollBound = true;
+            boundConversationExtension =
+                selectedExtension;
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+            // The chat element may not be present until the next render.
+            chatScrollBound = false;
+        }
+        catch (JSException)
+        {
+            chatScrollBound = false;
+        }
+    }
+
+    private void RequestScrollToLatest(
+        bool force = false)
+    {
+        pendingScrollToLatest = true;
+
+        if (force)
+        {
+            forceNextScroll = true;
+            unseenMessageCount = 0;
+            isChatNearBottom = true;
+        }
+    }
+
+    private async Task ScrollToLatestAsync(
+        bool smooth = true)
+    {
+        if (disposed ||
+            selectedConversation is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync(
+                "sipcoreMessages.scrollToLatest",
+                "chat-message-area",
+                smooth);
+
+            unseenMessageCount = 0;
+            isChatNearBottom = true;
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+            RequestScrollToLatest(
+                force: !smooth);
+        }
+        catch (JSException)
+        {
+            RequestScrollToLatest(
+                force: !smooth);
+        }
+    }
+
+    private async Task ScrollToLatestFromButtonAsync()
+    {
+        unseenMessageCount = 0;
+
+        await ScrollToLatestAsync(
+            smooth: true);
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task HandleChatScrollStateChanged(
+        bool isNearBottom)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        var changed =
+            isChatNearBottom !=
+            isNearBottom;
+
+        isChatNearBottom =
+            isNearBottom;
+
+        if (isNearBottom)
+        {
+            unseenMessageCount = 0;
+        }
+
+        if (changed)
+        {
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void BeginReply(
+        RemoteChatMessage message)
+    {
+        replyingTo =
+            message;
+
+        reactionMessageId =
+            null;
+    }
+
+    private void CancelReply()
+    {
+        replyingTo =
+            null;
+    }
+
+    private void ToggleReactionMenu(
+        string messageId)
+    {
+        reactionMessageId =
+            string.Equals(
+                reactionMessageId,
+                messageId,
+                StringComparison.OrdinalIgnoreCase)
+                ? null
+                : messageId;
+    }
+
+    private async Task HandleComposerKeyDown(
+        KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter" &&
+            !args.ShiftKey &&
+            CanSendMessage)
+        {
+            await SendMessageAsync();
+        }
+    }
+
+    private async Task HandleNewConversationKeyDown(
+        KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter" &&
+            CanOpenNewConversation)
+        {
+            await StartConversationAsync();
+        }
+    }
+
+    private bool IsSentByCurrentUser(
+        RemoteChatMessage message)
+    {
+        return string.Equals(
+            CleanExtension(
+                message.SenderExtension),
+            CurrentExtension,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string GetConversationId(
+        string extension1,
+        string extension2)
+    {
+        var pair = new[]
+        {
+            CleanExtension(extension1),
+            CleanExtension(extension2)
+        };
+
+        Array.Sort(
+            pair,
+            StringComparer.Ordinal);
+
+        return $"{pair[0]}_{pair[1]}";
+    }
+
+    private static string CleanExtension(
+        string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var clean =
+            value
+                .Replace(
+                    "sip:",
+                    string.Empty,
+                    StringComparison.OrdinalIgnoreCase)
+                .Replace(
+                    "\"",
+                    string.Empty)
+                .Replace(
+                    "<",
+                    string.Empty)
+                .Replace(
+                    ">",
+                    string.Empty)
+                .Trim();
+
+        if (clean.Contains('@'))
+        {
+            clean =
+                clean
+                    .Split('@')[0]
+                    .Trim();
+        }
+
+        var openingParenthesis =
+            clean.LastIndexOf('(');
+
+        var closingParenthesis =
+            clean.LastIndexOf(')');
+
+        if (openingParenthesis >= 0 &&
+            closingParenthesis >
+            openingParenthesis)
+        {
+            clean =
+                clean.Substring(
+                        openingParenthesis + 1,
+                        closingParenthesis -
+                        openingParenthesis -
+                        1)
+                    .Trim();
+        }
+
+        return clean;
+    }
+
+    private static DateTimeOffset ParseMessageTime(
+        string? value)
+    {
+        if (DateTimeOffset.TryParse(
+                value,
+                out var dateTimeOffset))
+        {
+            return dateTimeOffset;
+        }
+
+        if (DateTime.TryParse(
+                value,
+                out var dateTime))
+        {
+            return new DateTimeOffset(
+                DateTime.SpecifyKind(
+                    dateTime,
+                    DateTimeKind.Utc));
+        }
+
+        return DateTimeOffset.UtcNow;
+    }
+
+    private static string FormatMessageTime(
+        string? value)
+    {
+        return ParseMessageTime(value)
+            .ToLocalTime()
+            .ToString("HH:mm");
+    }
+
+    private static string FormatMessageDate(
+        string? value)
+    {
+        var date =
+            ParseMessageTime(value)
+                .ToLocalTime()
+                .Date;
+
+        var today =
+            DateTimeOffset.Now.Date;
+
+        if (date == today)
+        {
+            return "Today";
+        }
+
+        if (date == today.AddDays(-1))
+        {
+            return "Yesterday";
+        }
+
+        return date.ToString(
+            "ddd, dd MMM yyyy");
+    }
+
+    private static string FormatConversationTime(
+        DateTimeOffset value)
+    {
+        var local =
+            value.ToLocalTime();
+
+        var today =
+            DateTimeOffset.Now.Date;
+
+        if (local.Date == today)
+        {
+            return local.ToString(
+                "HH:mm");
+        }
+
+        if (local.Date ==
+            today.AddDays(-1))
+        {
+            return "Yesterday";
+        }
+
+        if (local.Year ==
+            DateTimeOffset.Now.Year)
+        {
+            return local.ToString(
+                "dd MMM");
+        }
+
+        return local.ToString(
+            "dd/MM/yy");
+    }
+
+    private static string DisplayConversationName(
+        LocalConversation conversation)
+    {
+        var extension =
+            CleanExtension(
+                conversation.Extension);
+
+        var displayName =
+            string.IsNullOrWhiteSpace(
+                conversation.DisplayName)
+                ? string.Empty
+                : conversation.DisplayName.Trim();
+
+        if (string.IsNullOrWhiteSpace(
+            extension))
+        {
+            return string.IsNullOrWhiteSpace(
+                displayName)
+                ? "Unknown contact"
+                : displayName;
+        }
+
+        if (string.IsNullOrWhiteSpace(
+                displayName) ||
+            string.Equals(
+                CleanExtension(displayName),
+                extension,
+                StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(
+                displayName,
+                $"Extension {extension}",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Extension {extension}";
+        }
+
+        var extensionSuffix =
+            $"({extension})";
+
+        if (displayName.EndsWith(
+            extensionSuffix,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            return displayName;
+        }
+
+        return $"{displayName} ({extension})";
+    }
+
+    private static string ConversationInitial(
+        LocalConversation conversation)
+    {
+        var value =
+            DisplayConversationName(
+                conversation);
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "?";
+        }
+
+        var clean =
+            value.Trim();
+
+        if (clean.All(char.IsDigit))
+        {
+            return clean.Length >= 2
+                ? clean[^2..]
+                : clean;
+        }
+
+        return clean[..1]
+            .ToUpperInvariant();
+    }
+
+    private static string ConversationPreview(
+        LocalConversation conversation)
+    {
+        return string.IsNullOrWhiteSpace(
+            conversation.LastMessage)
+            ? "No messages yet"
+            : conversation.LastMessage;
+    }
+
+    private static ChatMediaPayload? ParseMediaMessage(
+        string? rawBody)
+    {
+        var body =
+            VisibleMessageBody(
+                rawBody);
+
+        if (!body.StartsWith(
+                "SIPCORE_MEDIA|",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var parts =
+            body.Split(
+                '|',
+                5);
+
+        if (parts.Length < 4)
+        {
+            return null;
+        }
+
+        var mediaType =
+            parts[1].Trim();
+
+        var url =
+            parts[2].Trim();
+
+        var fileName =
+            CleanMediaFileName(
+                parts[3]);
+
+        var mimeType =
+            parts.Length >= 5
+                ? parts[4].Trim()
+                : string.Empty;
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        return new ChatMediaPayload
+        {
+            Type =
+                mediaType,
+
+            Url =
+                url,
+
+            FileName =
+                fileName,
+
+            MimeType =
+                mimeType
+        };
+    }
+
+    private static string CleanMediaFileName(
+        string? value)
+    {
+        var fileName =
+            string.IsNullOrWhiteSpace(value)
+                ? "Attachment"
+                : value.Trim();
+
+        fileName =
+            Regex.Replace(
+                fileName,
+                @"^[a-fA-F0-9-]{20,}_?",
+                string.Empty);
+
+        fileName =
+            fileName.Replace(
+                "upload_",
+                string.Empty,
+                StringComparison.OrdinalIgnoreCase);
+
+        return string.IsNullOrWhiteSpace(fileName)
+            ? "Attachment"
+            : fileName;
+    }
+
+    private static string AttachmentIcon(
+        ChatMediaPayload media)
+    {
+        var extension =
+            Path.GetExtension(
+                media.FileName)
+                .ToLowerInvariant();
+
+        if (media.IsImage)
+        {
+            return "🖼";
+        }
+
+        return extension switch
+        {
+            ".pdf" => "📕",
+            ".doc" or ".docx" => "📘",
+            ".xls" or ".xlsx" or ".csv" => "📊",
+            ".ppt" or ".pptx" => "📙",
+            ".zip" or ".rar" or ".7z" => "🗜",
+            ".mp4" or ".mov" or ".avi" => "🎬",
+            ".mp3" or ".wav" or ".m4a" => "🎵",
+            _ => "📎"
+        };
+    }
+
+    private static string AttachmentDescription(
+        ChatMediaPayload media)
+    {
+        if (!string.IsNullOrWhiteSpace(
+            media.MimeType))
+        {
+            return $"{media.MimeType} • Tap to open";
+        }
+
+        var extension =
+            Path.GetExtension(
+                media.FileName);
+
+        return string.IsNullOrWhiteSpace(extension)
+            ? "Tap to open"
+            : $"{extension.TrimStart('.').ToUpperInvariant()} file • Tap to open";
+    }
+
+    private static string FormatRecordingDuration(
+        int seconds)
+    {
+        var duration =
+            TimeSpan.FromSeconds(
+                Math.Max(
+                    0,
+                    seconds));
+
+        return duration.TotalHours >= 1
+            ? duration.ToString(@"hh\:mm\:ss")
+            : duration.ToString(@"mm\:ss");
+    }
+
+    private static string MessagePreview(
+        RemoteChatMessage message)
+    {
+        if (message.IsDeleted)
+        {
+            return "Message deleted";
+        }
+
+        var body =
+            VisibleMessageBody(
+                message.Body);
+
+        if (body.StartsWith(
+            "SIPCORE_MEDIA|voice|",
+            StringComparison.OrdinalIgnoreCase))
+        {
+            return "Voice note";
+        }
+
+        if (body.StartsWith(
+            "SIPCORE_MEDIA|",
+            StringComparison.OrdinalIgnoreCase))
+        {
+            return "Attachment";
+        }
+
+        return body.Length > 70
+            ? body[..70] + "…"
+            : body;
+    }
+
+    private static string VisibleMessageBody(
+        string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return string.Empty;
+        }
+
+        if (body.StartsWith(
+            "SIPCORE_MSG|",
+            StringComparison.OrdinalIgnoreCase))
+        {
+            return body.Split(
+                       '|',
+                       3)
+                   .ElementAtOrDefault(2)
+                   ?? body;
+        }
+
+        if (body.StartsWith(
+            "SIPCORE_REPLY|",
+            StringComparison.OrdinalIgnoreCase))
+        {
+            return body.Split(
+                       '|',
+                       4)
+                   .ElementAtOrDefault(3)
+                   ?? body;
+        }
+
+        return body;
+    }
+
+    private static string BuildReplyPreview(
+        RemoteChatMessage message)
+    {
+        var preview =
+            message.IsDeleted
+                ? "Message deleted"
+                : MessagePreview(
+                    message);
+
+        return preview.Length > 70
+            ? preview[..70] + "…"
+            : preview;
+    }
+
+    private static string FormatMessageStatus(
+        string? value)
+    {
+        return value?
+            .Trim()
+            .ToLowerInvariant() switch
+        {
+            "sending" => "◷",
+            "sent" => "✓",
+            "delivered" => "✓✓",
+            "read" => "✓✓ Read",
+            "failed" => "!",
+            _ => "✓"
+        };
+    }
+
+    private static string MessageStatusCss(
+        string? value)
+    {
+        return value?
+            .Trim()
+            .ToLowerInvariant() switch
+        {
+            "read" => "read",
+            "delivered" => "delivered",
+            "failed" => "failed",
+            "sending" => "sending",
+            _ => "sent"
+        };
+    }
+
+    private static string FormatUnreadCount(
+        int count)
+    {
+        return count > 99
+            ? "99+"
+            : count.ToString();
+    }
+
+    private void ShowError(
+        string value)
+    {
+        statusIsError =
+            true;
+
+        status =
+            string.IsNullOrWhiteSpace(value)
+                ? "The messaging operation failed."
+                : value;
+    }
+
+    private void ClearStatus()
+    {
+        statusIsError =
+            false;
+
+        status =
+            string.Empty;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed =
+            true;
+
+        pageStop.Cancel();
+
+        if (refreshTask is not null)
+        {
+            try
+            {
+                await refreshTask;
+            }
+            catch
+            {
+            }
+        }
+
+        StopRecordingTimer();
+
+        if (isRecording)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync(
+                    "sipcoreMedia.cancelRecording");
+            }
+            catch
+            {
+            }
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync(
+                "sipcoreMessages.disposeScrollContainer",
+                "chat-message-area");
+        }
+        catch
+        {
+        }
+
+        chatScrollReference?.Dispose();
+        chatScrollReference = null;
+
+        refreshTimer?.Dispose();
+        pageStop.Dispose();
+    }
+
+    private sealed class VoiceRecordingResult
+    {
+        public string Base64
+        {
+            get;
+            set;
+        } = string.Empty;
+
+        public string MimeType
+        {
+            get;
+            set;
+        } = "audio/wav";
+
+        public string FileName
+        {
+            get;
+            set;
+        } = "voice-note.wav";
+
+        public long Size
+        {
+            get;
+            set;
+        }
+
+        public double DurationSeconds
+        {
+            get;
+            set;
+        }
+    }
+
+    private sealed class ChatMediaPayload
+    {
+        public string Type
+        {
+            get;
+            set;
+        } = "attachment";
+
+        public string Url
+        {
+            get;
+            set;
+        } = string.Empty;
+
+        public string FileName
+        {
+            get;
+            set;
+        } = "Attachment";
+
+        public string MimeType
+        {
+            get;
+            set;
+        } = string.Empty;
+
+        public string DisplayFileName =>
+            string.IsNullOrWhiteSpace(
+                FileName)
+                ? "Attachment"
+                : FileName;
+
+        public bool IsVoice =>
+            string.Equals(
+                Type,
+                "voice",
+                StringComparison.OrdinalIgnoreCase);
+
+        public bool IsImage =>
+            MimeType.StartsWith(
+                "image/",
+                StringComparison.OrdinalIgnoreCase)
+            ||
+            new[]
+            {
+                ".png",
+                ".jpg",
+                ".jpeg",
+                ".gif",
+                ".webp",
+                ".bmp"
+            }.Contains(
+                Path.GetExtension(
+                    FileName),
+                StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class LocalChatState
+    {
+        public List<LocalConversation> Conversations
+        {
+            get;
+            set;
+        } = [];
+
+        public Dictionary<string, List<RemoteChatMessage>>
+            Messages
+        {
+            get;
+            set;
+        } = new(
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class LocalConversation
+    {
+        public string Extension
+        {
+            get;
+            set;
+        } = string.Empty;
+
+        public string DisplayName
+        {
+            get;
+            set;
+        } = string.Empty;
+
+        public string LastMessage
+        {
+            get;
+            set;
+        } = string.Empty;
+
+        public DateTimeOffset LastMessageAt
+        {
+            get;
+            set;
+        } = DateTimeOffset.UtcNow;
+
+        public bool LastMessageWasMine
+        {
+            get;
+            set;
+        }
+
+        public int UnreadCount
+        {
+            get;
+            set;
+        }
+
+        public bool IsOnline
+        {
+            get;
+            set;
+        }
+
+        public string Status
+        {
+            get;
+            set;
+        } = "Unknown";
+
+        public int CompanyId
+        {
+            get;
+            set;
+        }
+
+        public string CompanyName
+        {
+            get;
+            set;
+        } = string.Empty;
+
+        public bool IsExternal
+        {
+            get;
+            set;
+        }
+    }
+}

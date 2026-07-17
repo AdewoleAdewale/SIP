@@ -1,0 +1,220 @@
+@using SIPCore.App.Shared.Models
+
+<section class="wd-metrics">
+    <article class="wd-metric-card">
+        <span>▦</span>
+        <div>
+            <small>All tasks</small>
+            <strong>@Dashboard.Total</strong>
+            <em>Everything accessible to you</em>
+        </div>
+    </article>
+
+    <article class="wd-metric-card">
+        <span>▶</span>
+        <div>
+            <small>In progress</small>
+            <strong>@Dashboard.InProgress</strong>
+            <em>Tasks currently being worked</em>
+        </div>
+    </article>
+
+    <article class="wd-metric-card">
+        <span>!</span>
+        <div>
+            <small>Overdue</small>
+            <strong>@Dashboard.Overdue</strong>
+            <em>Tasks requiring attention</em>
+        </div>
+    </article>
+
+    <article class="wd-metric-card">
+        <span>✓</span>
+        <div>
+            <small>Approvals</small>
+            <strong>@PendingApprovals</strong>
+            <em>Waiting for your decision</em>
+        </div>
+    </article>
+</section>
+
+<section class="wd-dashboard-grid">
+    <article class="panel">
+        <div class="wd-section-heading">
+            <div>
+                <p class="eyebrow">Priority focus</p>
+                <h2>Tasks needing attention</h2>
+            </div>
+
+            <button type="button"
+                    @onclick="() => OnNavigate.InvokeAsync(WorkDeskView.Tasks)">
+                View all
+            </button>
+        </div>
+
+        @if (AttentionTasks.Count == 0)
+        {
+            <div class="wd-empty compact">
+                <span>✓</span>
+                <h3>Nothing urgent</h3>
+                <p>No overdue or high-priority task needs attention.</p>
+            </div>
+        }
+        else
+        {
+            <div class="wd-compact-list">
+                @foreach (var task in AttentionTasks)
+                {
+                    <button type="button"
+                            class="wd-compact-task"
+                            @onclick="() => OnOpenTask.InvokeAsync(task)">
+                        <i class="@WorkDeskRules.PriorityCss(task.Priority)"></i>
+
+                        <span>
+                            <strong>@task.Title</strong>
+                            <small>
+                                @task.Status • @WorkDeskRules.DueDateText(task.DueDate)
+                            </small>
+                        </span>
+
+                        <b>›</b>
+                    </button>
+                }
+            </div>
+        }
+    </article>
+
+    <article class="panel">
+        <div class="wd-section-heading">
+            <div>
+                <p class="eyebrow">Quick actions</p>
+                <h2>Move work forward</h2>
+            </div>
+        </div>
+
+        <div class="wd-quick-actions">
+            <button type="button" @onclick="OnCreateTask">
+                <span>＋</span>
+                <strong>Create task</strong>
+                <small>Assign work and add a checklist</small>
+            </button>
+
+            <button type="button"
+                    @onclick="() => OnNavigate.InvokeAsync(WorkDeskView.Approvals)">
+                <span>✓</span>
+                <strong>Review approvals</strong>
+                <small>@PendingApprovals awaiting your decision</small>
+            </button>
+
+            <button type="button"
+                    @onclick="() => OnNavigate.InvokeAsync(WorkDeskView.Team)">
+                <span>◎</span>
+                <strong>View team</strong>
+                <small>Call or message collaborators</small>
+            </button>
+
+            <button type="button"
+                    @onclick="() => OnNavigate.InvokeAsync(WorkDeskView.Tasks)">
+                <span>▦</span>
+                <strong>Browse tasks</strong>
+                <small>Search and filter work</small>
+            </button>
+        </div>
+    </article>
+
+    <article class="panel">
+        <div class="wd-section-heading">
+            <div>
+                <p class="eyebrow">Recent work</p>
+                <h2>Latest updates</h2>
+            </div>
+        </div>
+
+        <div class="wd-compact-list">
+            @foreach (var task in RecentTasks)
+            {
+                <button type="button"
+                        class="wd-compact-task"
+                        @onclick="() => OnOpenTask.InvokeAsync(task)">
+                    <i class="@WorkDeskRules.PriorityCss(task.Priority)"></i>
+
+                    <span>
+                        <strong>@task.Title</strong>
+                        <small>
+                            @task.Status • @WorkDeskRules.DateTimeText(task.UpdatedAt)
+                        </small>
+                    </span>
+
+                    <b>›</b>
+                </button>
+            }
+        </div>
+    </article>
+
+    <article class="panel">
+        <div class="wd-section-heading">
+            <div>
+                <p class="eyebrow">Workload</p>
+                <h2>Task distribution</h2>
+            </div>
+        </div>
+
+        <WorkDeskProgressRow Label="Pending"
+                             Value="Dashboard.Pending"
+                             Total="Dashboard.Total" />
+
+        <WorkDeskProgressRow Label="In progress"
+                             Value="Dashboard.InProgress"
+                             Total="Dashboard.Total" />
+
+        <WorkDeskProgressRow Label="On hold"
+                             Value="Dashboard.OnHold"
+                             Total="Dashboard.Total" />
+
+        <WorkDeskProgressRow Label="Completed"
+                             Value="Dashboard.Completed"
+                             Total="Dashboard.Total" />
+    </article>
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public WorkDeskDashboardDto Dashboard { get; set; } = new();
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<WorkTaskDto> Tasks { get; set; } = [];
+
+    [Parameter]
+    public int PendingApprovals { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkTaskDto> OnOpenTask { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkDeskView> OnNavigate { get; set; }
+
+    [Parameter]
+    public EventCallback OnCreateTask { get; set; }
+
+    private IReadOnlyList<WorkTaskDto> AttentionTasks =>
+        Tasks
+            .Where(task =>
+                !WorkDeskRules.IsClosed(task) &&
+                (WorkDeskRules.IsOverdue(task) ||
+                 WorkDeskRules.IsNormalized(task.Priority, "High")))
+            .OrderByDescending(WorkDeskRules.IsOverdue)
+            .ThenBy(task =>
+                WorkDeskRules.ParseDate(task.DueDate) ??
+                DateTime.MaxValue)
+            .Take(6)
+            .ToList();
+
+    private IReadOnlyList<WorkTaskDto> RecentTasks =>
+        Tasks
+            .OrderByDescending(task =>
+                WorkDeskRules.ParseDate(task.UpdatedAt) ??
+                DateTime.MinValue)
+            .Take(6)
+            .ToList();
+
+}

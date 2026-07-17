@@ -1,0 +1,203 @@
+@using SIPCore.App.Shared.Models
+
+<section class="panel wd-task-workspace">
+    <header class="wd-list-header">
+        <div>
+            <p class="eyebrow">My tasks</p>
+            <h2>@FilteredTasks.Count task(s)</h2>
+        </div>
+
+        <div class="wd-list-filters">
+            <select @bind="statusFilter">
+                <option>All</option>
+                <option>Pending</option>
+                <option>In Progress</option>
+                <option>On Hold</option>
+                <option>Awaiting Approval</option>
+                <option>Completed</option>
+                <option>Overdue</option>
+                <option>Created By Me</option>
+                <option>Led By Me</option>
+            </select>
+
+            <select @bind="priorityFilter">
+                <option>All</option>
+                <option>High</option>
+                <option>Normal</option>
+                <option>Low</option>
+            </select>
+        </div>
+    </header>
+
+    @if (FilteredTasks.Count == 0)
+    {
+        <div class="wd-empty">
+            <span>▦</span>
+            <h3>No matching tasks</h3>
+            <p>Change the filters or create a task.</p>
+        </div>
+    }
+    else
+    {
+        <div class="wd-task-table">
+            <div class="wd-task-table-head">
+                <span>Task</span>
+                <span>Priority</span>
+                <span>Status</span>
+                <span>Team lead</span>
+                <span>Due date</span>
+                <span></span>
+            </div>
+
+            @foreach (var task in FilteredTasks)
+            {
+                <button type="button"
+                        class="wd-task-row"
+                        @key="task.TaskId"
+                        @onclick="() => OnOpenTask.InvokeAsync(task)">
+                    <span class="wd-task-title">
+                        <i class="@WorkDeskRules.PriorityCss(task.Priority)"></i>
+
+                        <span>
+                            <strong>@task.Title</strong>
+                            <small>@WorkDeskRules.Preview(task)</small>
+                        </span>
+                    </span>
+
+                    <span>
+                        <b class="wd-chip @WorkDeskRules.PriorityCss(task.Priority)">
+                            @task.Priority
+                        </b>
+                    </span>
+
+                    <span>
+                        <b class="wd-chip @WorkDeskRules.StatusCss(task.Status)">
+                            @task.Status
+                        </b>
+                    </span>
+
+                    <span>
+                        @WorkDeskRules.PersonName(
+                            task.TeamLeadExtension,
+                            Contacts)
+                    </span>
+
+                    <span class="@(WorkDeskRules.IsOverdue(task) ? "wd-overdue" : "")">
+                        @WorkDeskRules.DueDateText(task.DueDate)
+                    </span>
+
+                    <span class="wd-row-arrow">›</span>
+                </button>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<WorkTaskDto> Tasks { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ExtensionDto> Contacts { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string CurrentExtension { get; set; } = "";
+
+    [Parameter]
+    public string Search { get; set; } = "";
+
+    [Parameter]
+    public EventCallback<WorkTaskDto> OnOpenTask { get; set; }
+
+    private string statusFilter = "All";
+    private string priorityFilter = "All";
+
+    private IReadOnlyList<WorkTaskDto> FilteredTasks =>
+        Tasks
+            .Where(MatchesStatus)
+            .Where(MatchesPriority)
+            .Where(MatchesSearch)
+            .OrderBy(task =>
+                WorkDeskRules.IsOverdue(task) ? 0 : 1)
+            .ThenBy(task =>
+                WorkDeskRules.ParseDate(task.DueDate) ??
+                DateTime.MaxValue)
+            .ToList();
+
+    private bool MatchesStatus(
+        WorkTaskDto task) =>
+        statusFilter switch
+        {
+            "Pending" =>
+                WorkDeskRules.IsNormalized(
+                    task.Status,
+                    "Pending"),
+
+            "In Progress" =>
+                WorkDeskRules.IsNormalized(
+                    task.Status,
+                    "In Progress"),
+
+            "On Hold" =>
+                WorkDeskRules.IsNormalized(
+                    task.Status,
+                    "On Hold"),
+
+            "Awaiting Approval" =>
+                WorkDeskRules.IsAwaitingApproval(task),
+
+            "Completed" =>
+                WorkDeskRules.IsNormalized(
+                    task.Status,
+                    "Completed"),
+
+            "Overdue" =>
+                WorkDeskRules.IsOverdue(task),
+
+            "Created By Me" =>
+                WorkDeskRules.IsCreator(
+                    task,
+                    CurrentExtension),
+
+            "Led By Me" =>
+                WorkDeskRules.IsSame(
+                    task.TeamLeadExtension,
+                    CurrentExtension),
+
+            _ => true
+        };
+
+    private bool MatchesPriority(
+        WorkTaskDto task) =>
+        priorityFilter == "All" ||
+        WorkDeskRules.IsSame(
+            task.Priority,
+            priorityFilter);
+
+    private bool MatchesSearch(
+        WorkTaskDto task)
+    {
+        if (string.IsNullOrWhiteSpace(Search))
+        {
+            return true;
+        }
+
+        var value = Search.Trim();
+
+        return task.Title.Contains(
+                   value,
+                   StringComparison.OrdinalIgnoreCase)
+               ||
+               (task.Description?.Contains(
+                    value,
+                    StringComparison.OrdinalIgnoreCase)
+                ?? false)
+               ||
+               WorkDeskRules.PersonName(
+                       task.CreatedByExtension,
+                       Contacts)
+                   .Contains(
+                       value,
+                       StringComparison.OrdinalIgnoreCase);
+    }
+}

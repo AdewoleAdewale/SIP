@@ -1,0 +1,241 @@
+@using SIPCore.App.Shared.Models
+
+<section class="em-form-shell">
+    <header class="panel em-form-header">
+        <button type="button"
+                class="em-back"
+                @onclick="OnCancel">
+            ←
+        </button>
+
+        <div>
+            <p class="eyebrow">Connect mailbox</p>
+            <h1>Add a corporate email account</h1>
+            <p>
+                Enter the IMAP and SMTP settings supplied by your email provider.
+            </p>
+        </div>
+    </header>
+
+    <div class="em-connect-grid">
+        <main class="panel em-form-card">
+            <div class="em-section-header">
+                <div>
+                    <p class="eyebrow">Account identity</p>
+                    <h2>Email credentials</h2>
+                </div>
+            </div>
+
+            <div class="em-form-two">
+                <div>
+                    <label>Email address</label>
+                    <input type="email"
+                           placeholder="name@company.com"
+                           @bind="emailAddress" />
+                </div>
+
+                <div>
+                    <label>Display name</label>
+                    <input placeholder="Your name"
+                           @bind="displayName" />
+                </div>
+            </div>
+
+            <label>Username</label>
+            <input placeholder="Usually the full email address"
+                   @bind="username" />
+
+            <label>Password</label>
+            <input type="password"
+                   placeholder="Mailbox password or app password"
+                   @bind="password" />
+
+            <div class="em-divider"></div>
+
+            <div class="em-section-header">
+                <div>
+                    <p class="eyebrow">Incoming email</p>
+                    <h2>IMAP settings</h2>
+                </div>
+            </div>
+
+            <div class="em-form-three">
+                <div>
+                    <label>IMAP host</label>
+                    <input placeholder="imap.company.com"
+                           @bind="imapHost" />
+                </div>
+
+                <div>
+                    <label>Port</label>
+                    <input type="number"
+                           min="1"
+                           max="65535"
+                           @bind="imapPort" />
+                </div>
+
+                <label class="em-inline-check">
+                    <input type="checkbox"
+                           @bind="useImapSsl" />
+                    <span>Use SSL/TLS</span>
+                </label>
+            </div>
+
+            <div class="em-divider"></div>
+
+            <div class="em-section-header">
+                <div>
+                    <p class="eyebrow">Outgoing email</p>
+                    <h2>SMTP settings</h2>
+                </div>
+            </div>
+
+            <div class="em-form-three">
+                <div>
+                    <label>SMTP host</label>
+                    <input placeholder="smtp.company.com"
+                           @bind="smtpHost" />
+                </div>
+
+                <div>
+                    <label>Port</label>
+                    <input type="number"
+                           min="1"
+                           max="65535"
+                           @bind="smtpPort" />
+                </div>
+
+                <label class="em-inline-check">
+                    <input type="checkbox"
+                           @bind="useSmtpSsl" />
+                    <span>Use SSL/TLS</span>
+                </label>
+            </div>
+
+            <label class="em-toggle-row">
+                <input type="checkbox"
+                       @bind="isDefault" />
+
+                <span>
+                    <strong>Make this the default account</strong>
+                    <small>
+                        New email will use this mailbox automatically.
+                    </small>
+                </span>
+            </label>
+
+            <div class="em-form-actions">
+                <button type="button"
+                        @onclick="OnCancel">
+                    Cancel
+                </button>
+
+                <button type="button"
+                        class="primary"
+                        disabled="@(!CanConnect)"
+                        @onclick="Submit">
+                    @(IsSaving
+                        ? "Connecting…"
+                        : "Connect account")
+                </button>
+            </div>
+        </main>
+
+        <aside class="panel em-security-card">
+            <span>🔒</span>
+            <h2>Secure connection</h2>
+            <p>
+                SIPCore stores the mailbox password in encrypted form and uses
+                secure IMAP/SMTP connections according to the settings you provide.
+            </p>
+
+            <ul>
+                <li>Use an app password where your provider requires it.</li>
+                <li>IMAP normally uses port 993 with SSL.</li>
+                <li>SMTP normally uses port 465 or 587.</li>
+                <li>Confirm the settings with your email administrator.</li>
+            </ul>
+        </aside>
+    </div>
+</section>
+
+@code {
+    private string emailAddress = "";
+    private string displayName = "";
+    private string username = "";
+    private string password = "";
+    private string imapHost = "";
+    private int imapPort = 993;
+    private bool useImapSsl = true;
+    private string smtpHost = "";
+    private int smtpPort = 587;
+    private bool useSmtpSsl = true;
+    private bool isDefault = true;
+
+    [Parameter]
+    public int CurrentCompanyId { get; set; }
+
+    [Parameter, EditorRequired]
+    public string CurrentExtension { get; set; } = "";
+
+    [Parameter]
+    public string CurrentDisplayName { get; set; } = "";
+
+    [Parameter]
+    public bool IsSaving { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    [Parameter]
+    public EventCallback<ConnectMailAccountRequest> OnConnect { get; set; }
+
+    private bool CanConnect =>
+        !IsSaving &&
+        !string.IsNullOrWhiteSpace(emailAddress) &&
+        !string.IsNullOrWhiteSpace(password) &&
+        !string.IsNullOrWhiteSpace(imapHost) &&
+        !string.IsNullOrWhiteSpace(smtpHost) &&
+        imapPort is > 0 and <= 65535 &&
+        smtpPort is > 0 and <= 65535;
+
+    protected override void OnInitialized()
+    {
+        displayName = CurrentDisplayName;
+    }
+
+    private Task Submit()
+    {
+        if (!CanConnect)
+        {
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+
+        var request =
+            new ConnectMailAccountRequest
+            {
+                CompanyId = CurrentCompanyId,
+                Extension = CurrentExtension,
+                Provider = "imap",
+                EmailAddress = emailAddress.Trim(),
+                DisplayName =
+                    string.IsNullOrWhiteSpace(displayName)
+                        ? emailAddress.Trim()
+                        : displayName.Trim(),
+                Username =
+                    string.IsNullOrWhiteSpace(username)
+                        ? emailAddress.Trim()
+                        : username.Trim(),
+                Password = password,
+                ImapHost = imapHost.Trim(),
+                ImapPort = imapPort,
+                UseImapSsl = useImapSsl,
+                SmtpHost = smtpHost.Trim(),
+                SmtpPort = smtpPort,
+                UseSmtpSsl = useSmtpSsl,
+                IsDefault = isDefault
+            };
+
+        return OnConnect.InvokeAsync(request);
+    }
+}

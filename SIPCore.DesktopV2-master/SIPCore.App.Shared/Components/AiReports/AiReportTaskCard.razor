@@ -1,0 +1,107 @@
+@using SIPCore.App.Shared.Models
+
+<article class="air-task-card">
+    <header>
+        <span class="air-task-icon">✦</span>
+
+        <span class="air-task-title">
+            <strong>@Task.Title</strong>
+            <small>Task ID: @Task.TaskId</small>
+        </span>
+
+        <span class="air-eligibility @AiReportRules.EligibilityCss(Task)">
+            @AiReportRules.EligibilityTitle(Task)
+        </span>
+    </header>
+
+    <p>@AiReportRules.Preview(Task)</p>
+
+    <div class="air-chip-row">
+        <span class="air-chip @AiReportRules.StatusCss(Task.Status)">
+            @Task.Status
+        </span>
+
+        <span class="air-chip @AiReportRules.PriorityCss(Task.Priority)">
+            @Task.Priority priority
+        </span>
+
+        @if (Task.RequiresApproval)
+        {
+            <span class="air-chip approval">
+                @(string.IsNullOrWhiteSpace(Task.ApprovalStatus)
+                    ? "Approval required"
+                    : Task.ApprovalStatus)
+            </span>
+        }
+    </div>
+
+    <div class="air-progress-label">
+        <span>Task progress</span>
+        <strong>@AiReportRules.Progress(Task)%</strong>
+    </div>
+
+    <div class="air-progress">
+        <i style="@($"width:{AiReportRules.Progress(Task)}%")"></i>
+    </div>
+
+    <dl>
+        <div>
+            <dt>Team lead</dt>
+            <dd>
+                @(string.IsNullOrWhiteSpace(Task.TeamLeadExtension)
+                    ? "Not assigned"
+                    : Task.TeamLeadExtension)
+            </dd>
+        </div>
+
+        <div>
+            <dt>Due date</dt>
+            <dd>@AiReportRules.DateText(Task.DueDate)</dd>
+        </div>
+
+        <div>
+            <dt>Last updated</dt>
+            <dd>@AiReportRules.UpdatedText(Task)</dd>
+        </div>
+    </dl>
+
+    <div class="air-readiness-note @AiReportRules.EligibilityCss(Task)">
+        <span>
+            @(AiReportRules.IsReportReady(Task)
+                ? "✓"
+                : "i")
+        </span>
+
+        <p>@AiReportRules.EligibilityDescription(Task)</p>
+    </div>
+
+    <footer>
+        <button type="button"
+                @onclick="() => OnOpen.InvokeAsync(Task)">
+            Open task
+        </button>
+
+        <button type="button"
+                class="primary"
+                disabled="@(!AiReportRules.IsReportReady(Task) || IsDownloading)"
+                @onclick="() => OnDownload.InvokeAsync(Task)">
+            @(IsDownloading
+                ? "Generating PDF…"
+                : "⇩ Download AI report")
+        </button>
+    </footer>
+</article>
+
+@code {
+    [Parameter, EditorRequired]
+    public WorkTaskDto Task { get; set; } = new();
+
+    [Parameter]
+    public bool IsDownloading { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkTaskDto> OnOpen { get; set; }
+
+    [Parameter]
+    public EventCallback<WorkTaskDto> OnDownload { get; set; }
+}
