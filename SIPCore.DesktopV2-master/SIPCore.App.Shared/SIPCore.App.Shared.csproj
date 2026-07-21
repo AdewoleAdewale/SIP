@@ -5,6 +5,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <StaticWebAssetBasePath>_content/SIPCore.App.Shared</StaticWebAssetBasePath>
   </PropertyGroup>
+	
+  <ItemGroup>
+    <Content Include="C:\Users\USER ACER\Downloads\sipcore_logo2.png" Link="wwwroot\images\sipcore_logo2.png" />
+  </ItemGroup>
   <ItemGroup>
     <SupportedPlatform Include="browser" />
   </ItemGroup>

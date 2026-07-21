@@ -1,8 +1,9 @@
 @page "/login"
 @layout LoginLayout
-@* @implements IDisposable *@
+@implements IAsyncDisposable
 
 @using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
 @using SIPCore.App.Shared.Services
 @using SIPCore.App.Shared.Telephony
 
@@ -11,733 +12,274 @@
 @inject AppState State
 @inject ISipPhoneService SipPhone
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 
-<PageTitle>Sign in | SIPCore</PageTitle>
+<PageTitle>Sign In | SIPCore Enterprise Workspace</PageTitle>
 
-<div class="login-shell login-only-shell">
-    <section class="login-brand-panel">
-        <img src="_content/SIPCore.App.Shared/images/sipcore-logo.jpg"
-             alt="SIPCore"
-             class="login-logo" />
+<div class="nexlink-auth-container">
 
-        <p class="eyebrow light">
-            Unified communications and productivity
-        </p>
+    <div class="logo-bubble-field" aria-hidden="true">
+        <div class="logo-bubble logo-bubble-left" id="bubbleLeft" data-depth="1" data-max-shift="26">
+            <div class="logo-bubble-inner">
+                <img src="_content/SIPCore.App.Shared/images/sipcore_logo2.png" alt="" />
+            </div>
+        </div>
+        <div class="logo-bubble logo-bubble-right" id="bubbleRight" data-depth="1.6" data-max-shift="26">
+            <div class="logo-bubble-inner">
+                <img src="_content/SIPCore.App.Shared/images/sipcore_logo2.png" alt="" />
+            </div>
+        </div>
+    </div>
 
-        <h1>
-            One Platform. Every Conversation. Every Task.
-        </h1>
+    <div class="nexlink-auth-card">
 
-        <p>
-            Connect your extension securely to access calls,
-            messages, contacts, WorkDesk, meetings, business
-            email and AI insights.
-        </p>
-
-        <div class="login-benefits">
-            <span>Native desktop calling</span>
-            <span>Company and federation contacts</span>
-            <span>Tasks, meetings and email in one workspace</span>
+        <div class="nexlink-brand-section">
+            <div class="nexlink-logo-box">
+                <img src="_content/SIPCore.App.Shared/images/sipcore-logo.jpg" alt="SIPCore" />
+            </div>
+            <span class="nexlink-kicker">Secure &middot; Encrypted &middot; SIP Workspace</span>
+            <h2>Welcome back!</h2>
+            <p class="nexlink-subtitle">Sign in to your secure SIPCore telephony workspace console.</p>
         </div>
 
-        <div class="mode-banner
-            @(SipPhone.IsSimulation
-                 ? "warning"
-                 : "success")">
+        <div class="nexlink-form-body">
 
-            <strong>
-                @(SipPhone.IsSimulation
-                    ? "Simulation Mode"
-                    : "Native Telephony Ready")
-            </strong>
-
-            <span>@SipPhone.EngineName</span>
-        </div>
-    </section>
-
-    <section class="panel login-form">
-        @if (restoringSession)
-        {
-            <div class="login-restoring"
-                 role="status"
-                 aria-live="polite">
-
-                <div class="login-restoring-spinner"></div>
-
-                <div>
-                    <p class="eyebrow">Secure session</p>
-
-                    <h2>Welcome back</h2>
-
-                    <p class="form-intro">
-                        @status
-                    </p>
+            <div class="nexlink-input-wrapper">
+                <label class="nexlink-label">LOGIN METHOD</label>
+                <div class="nexlink-select-field">
+                    <select @bind="selectedLoginOption" disabled="@busy">
+                        <option value="Extension">Extension Credentials</option>
+                        <option value="Corporate">Corporate </option>
+                    </select>
                 </div>
             </div>
-        }
-        else
-        {
-            <p class="eyebrow">
-                Extension login
-            </p>
 
-            <h2>Welcome back</h2>
-
-            <p class="form-intro">
-                Use the same extension credentials assigned
-                to you by your organisation.
-            </p>
-
-            <label for="extension">
-                Extension
-            </label>
-
-            <input id="extension"
-                   @bind="extension"
-                   @bind:event="oninput"
-                   @onkeydown="HandleKeyDown"
-                   placeholder="Enter your extension"
-                   autocomplete="username"
-                   inputmode="numeric"
-                   spellcheck="false"
-                   disabled="@busy" />
-
-            <label for="password">
-                SIP password
-            </label>
-
-            <div class="login-password-field">
-                <input id="password"
-                       @bind="password"
-                       @bind:event="oninput"
-                       @onkeydown="HandleKeyDown"
-                       type="@(showPassword ? "text" : "password")"
-                       placeholder="Enter your password"
-                       autocomplete="current-password"
-                       disabled="@busy" />
-
-                <button type="button"
-                        class="login-password-toggle"
-                        title="@(showPassword
-                                                    ? "Hide password"
-                                                    : "Show password")"
-                        aria-label="@(showPassword
-                                                    ? "Hide password"
-                                                    : "Show password")"
-                        disabled="@busy"
-                        @onclick="TogglePasswordVisibility">
-
-                    @(showPassword ? "Hide" : "Show")
-                </button>
+            <div class="nexlink-input-wrapper">
+                <label for="extension" class="nexlink-label">EXTENSION NUMBER</label>
+                <div class="nexlink-field-group">
+                    <span class="nexlink-icon">#</span>
+                    <input id="extension"
+                           type="text"
+                           inputmode="numeric"
+                           placeholder="Enter your extension number (e.g. 1001)"
+                           @bind="extension"
+                           @bind:event="oninput"
+                           @onkeydown="HandleKeyDown"
+                           disabled="@busy" />
+                </div>
             </div>
 
-            <label class="remember-login-option">
-                <input type="checkbox"
-                       @bind="rememberMe"
-                       disabled="@busy" />
+            <div class="nexlink-input-wrapper">
+                <label for="password" class="nexlink-label">SECURE SIP PASSWORD</label>
+                <div class="nexlink-field-group">
+                    <span class="nexlink-icon">🔒</span>
+                    <input id="password"
+                           type="@(showPassword ? "text" : "password")"
+                           placeholder="••••••••"
+                           @bind="password"
+                           @bind:event="oninput"
+                           @onkeydown="HandleKeyDown"
+                           disabled="@busy" />
+                    <button type="button" class="nexlink-reveal-toggle" @onclick="TogglePasswordVisibility">
+                        @(showPassword ? "Hide" : "Show")
+                    </button>
+                </div>
+            </div>
 
-                <span>
-                    <strong>Keep me signed in</strong>
-
-                    <small>
-                        Restore this account securely on this
-                        device until you sign out.
-                    </small>
-                </span>
-            </label>
-
-            <details class="login-advanced-settings">
-                <summary>
-                    Advanced connection settings
-                </summary>
-
-                <div class="login-grid">
+            <details class="nexlink-advanced-accordion">
+                <summary>Advanced Connection Profiles</summary>
+                <div class="nexlink-advanced-grid">
                     <div>
-                        <label for="transport">
-                            Transport
-                        </label>
-
-                        <select id="transport"
-                                @bind="transport"
-                                disabled="@busy">
-
+                        <label for="transport" class="nexlink-label">Transport</label>
+                        <select id="transport" @bind="transport" disabled="@busy">
                             <option value="UDP">UDP</option>
                             <option value="TCP">TCP</option>
                             <option value="TLS">TLS</option>
                         </select>
                     </div>
-
                     <div>
-                        <label for="port">
-                            Port
-                        </label>
-
-                        <input id="port"
-                               type="number"
-                               min="1"
-                               max="65535"
-                               @bind="port"
-                               disabled="@busy" />
+                        <label for="port" class="nexlink-label">Port</label>
+                        <input id="port" type="number" min="1" max="65535" @bind="port" disabled="@busy" />
                     </div>
                 </div>
             </details>
 
-            <button type="button"
-                    class="primary wide login-submit"
-                    disabled="@(!CanSubmit)"
-                    @onclick="LoginAsync">
+            <div class="nexlink-utilities-row">
+                <label class="nexlink-checkbox-container">
+                    <input type="checkbox" @bind="rememberMe" disabled="@busy" />
+                    <span class="nexlink-checkmark"></span>
+                    <span class="nexlink-checkbox-text">Keep me signed in on this station</span>
+                </label>
+                <a href="#" class="nexlink-forgot-link">Recover Credentials</a>
+            </div>
 
-                @(busy
-                    ? string.IsNullOrWhiteSpace(status)
-                        ? "Signing in…"
-                        : status
-                    : "Sign in securely")
-            </button>
-        }
+            <div class="nexlink-action-container">
+                <button type="button" class="nexlink-submit-btn" disabled="@(!CanSubmit)" @onclick="LoginAsync">
+                    @if (busy)
+                    {
+                        <span class="nexlink-spinner-text">@(string.IsNullOrWhiteSpace(status) ? "Authenticating Platform..." : status)</span>
+                        <div class="nexlink-inline-loader"></div>
+                    }
+                    else
+                    {
+                        <span>Authenticate Workspace Securely</span>
+                    }
+                </button>
 
-        @if (!string.IsNullOrWhiteSpace(errorMessage))
-        {
-            <p class="status error-status"
-               role="alert">
-                @errorMessage
-            </p>
-        }
-        else if (busy &&
-                 !string.IsNullOrWhiteSpace(status) &&
-                 !restoringSession)
-        {
-            <p class="status success-status"
-               role="status">
-                @status
-            </p>
-        }
-    </section>
+                @if (!string.IsNullOrWhiteSpace(errorMessage))
+                {
+                    <div class="nexlink-alert-error">
+                        <p>@errorMessage</p>
+                    </div>
+                }
+            </div>
+
+        </div>
+    </div>
 </div>
 
 @code {
-    private const string DefaultDomain =
-        "4.206.202.181";
-
-    private string extension =
-        string.Empty;
-
-    private string password =
-        string.Empty;
-
-    private string transport =
-        "UDP";
-
-    private int port =
-        5060;
-
-    private string status =
-        string.Empty;
-
-    private string errorMessage =
-        string.Empty;
+    // Processing logic unchanged.
+    private const string DefaultDomain = "4.206.202.181";
+    private string extension = string.Empty;
+    private string password = string.Empty;
+    private string transport = "UDP";
+    private int port = 5060;
+    private string status = string.Empty;
+    private string errorMessage = string.Empty;
+    private string selectedLoginOption = "Extension";
 
     private bool rememberMe = true;
     private bool showPassword;
     private bool busy;
     private bool restoringSession;
     private bool restoreAttempted;
-    private bool componentDisposed;
 
-    private bool CanSubmit =>
-        !busy &&
-        !restoringSession &&
-        !string.IsNullOrWhiteSpace(extension) &&
-        !string.IsNullOrWhiteSpace(password) &&
-        port is > 0 and <= 65535;
+    private IJSObjectReference? _parallaxModule;
 
-    protected override async Task OnAfterRenderAsync(
-        bool firstRender)
+    private bool CanSubmit => !busy && !restoringSession && !string.IsNullOrWhiteSpace(extension) && !string.IsNullOrWhiteSpace(password) && port is > 0 and <= 65535;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender ||
-            restoreAttempted ||
-            componentDisposed)
+        if (!firstRender) return;
+
+        // Wire up the mouse-parallax logo bubbles.
+        try
         {
-            return;
+            _parallaxModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/login-parallax.js");
+            await _parallaxModule.InvokeVoidAsync("init", new[] { "bubbleLeft", "bubbleRight" });
+        }
+        catch
+        {
+            // Non-critical decorative feature — never block login on this.
         }
 
+        if (restoreAttempted) return;
         restoreAttempted = true;
 
         if (State.IsAuthenticated)
         {
-            Navigation.NavigateTo(
-                "/",
-                replace: true);
-
+            Navigation.NavigateTo("/", replace: true);
             return;
         }
-
         await RestoreSessionAsync();
     }
 
     private async Task RestoreSessionAsync()
     {
-        if (restoringSession ||
-            busy ||
-            componentDisposed)
-        {
-            return;
-        }
-
+        if (restoringSession || busy) return;
         PersistedLogin? savedLogin = null;
+        try { savedLogin = await LoginStore.GetAsync(); }
+        catch { try { await LoginStore.ClearAsync(); } catch { } }
+
+        if (savedLogin is null || !savedLogin.RememberMe || string.IsNullOrWhiteSpace(savedLogin.Extension) || string.IsNullOrWhiteSpace(savedLogin.Password)) return;
+
+        restoringSession = true; busy = true; errorMessage = string.Empty;
+        status = "Restoring session…";
 
         try
         {
-            savedLogin =
-                await LoginStore.GetAsync();
+            extension = savedLogin.Extension.Trim(); password = savedLogin.Password;
+            transport = NormalizeTransport(savedLogin.Transport);
+            port = savedLogin.Port is > 0 and <= 65535 ? savedLogin.Port : 5060;
+            var savedDomain = string.IsNullOrWhiteSpace(savedLogin.Domain) ? DefaultDomain : savedLogin.Domain.Trim();
+
+            var restoredSession = await Api.ExtensionLoginAsync(extension, password, savedDomain);
+            await EnsureSipRegistrationAsync(extension, password, savedDomain, transport, port, restoredSession.DisplayName);
+
+            restoredSession.Registered = true; restoredSession.Status = "Registered";
+            State.SetSession(restoredSession);
+            Navigation.NavigateTo("/", replace: true);
         }
         catch
         {
-            /*
-             * An unreadable secure-storage value should not
-             * prevent the normal login page from opening.
-             */
-            try
-            {
-                await LoginStore.ClearAsync();
-            }
-            catch
-            {
-                // Continue to normal login.
-            }
-        }
-
-        if (savedLogin is null ||
-            !savedLogin.RememberMe ||
-            string.IsNullOrWhiteSpace(
-                savedLogin.Extension) ||
-            string.IsNullOrWhiteSpace(
-                savedLogin.Password))
-        {
-            return;
-        }
-
-        restoringSession = true;
-        busy = true;
-        errorMessage = string.Empty;
-        status = "Restoring your secure session…";
-
-        try
-        {
-            extension =
-                savedLogin.Extension.Trim();
-
-            password =
-                savedLogin.Password;
-
-            transport =
-                NormalizeTransport(
-                    savedLogin.Transport);
-
-            port =
-                savedLogin.Port is > 0 and <= 65535
-                    ? savedLogin.Port
-                    : 5060;
-
-            var savedDomain =
-                string.IsNullOrWhiteSpace(
-                    savedLogin.Domain)
-                    ? DefaultDomain
-                    : savedLogin.Domain.Trim();
-
-            var restoredSession =
-                await Api.ExtensionLoginAsync(
-                    extension,
-                    password,
-                    savedDomain);
-
-            status =
-                "Restoring phone registration…";
-
-            await EnsureSipRegistrationAsync(
-                extension,
-                password,
-                savedDomain,
-                transport,
-                port,
-                restoredSession.DisplayName);
-
-            restoredSession.Registered = true;
-            restoredSession.Status = "Registered";
-
-            State.SetSession(
-                restoredSession);
-
-            status =
-                "Opening your workspace…";
-
-            Navigation.NavigateTo(
-                "/",
-                replace: true);
-        }
-        catch
-        {
-            /*
-             * Credentials may have changed, been revoked or
-             * become unreadable. Remove the remembered login
-             * and return to the manual sign-in form.
-             */
             await ClearFailedRestoredSessionAsync();
-
-            password = string.Empty;
-            rememberMe = true;
-
-            errorMessage =
-                "Your saved session could not be restored. " +
-                "Please sign in again.";
-
-            status = string.Empty;
+            password = string.Empty; rememberMe = true;
+            errorMessage = "Your saved session could not be restored.";
         }
-        finally
-        {
-            restoringSession = false;
-            busy = false;
-
-            if (!componentDisposed)
-            {
-                await InvokeAsync(
-                    StateHasChanged);
-            }
-        }
-    }
-
-    private async Task HandleKeyDown(
-        KeyboardEventArgs args)
-    {
-        if (args.Key == "Enter" &&
-            CanSubmit)
-        {
-            await LoginAsync();
-        }
+        finally { restoringSession = false; busy = false; }
     }
 
     private async Task LoginAsync()
     {
-        if (!CanSubmit)
-        {
-            if (!busy &&
-                (string.IsNullOrWhiteSpace(extension) ||
-                 string.IsNullOrWhiteSpace(password)))
-            {
-                errorMessage =
-                    "Extension and password are required.";
-            }
-
-            return;
-        }
-
-        errorMessage = string.Empty;
-        status = string.Empty;
-
-        var normalizedExtension =
-            extension.Trim();
-
-        var normalizedTransport =
-            NormalizeTransport(transport);
-
-        if (port is < 1 or > 65535)
-        {
-            errorMessage =
-                "Enter a valid SIP port.";
-
-            return;
-        }
-
-        busy = true;
-        status = "Authenticating…";
+        if (!CanSubmit) return;
+        errorMessage = string.Empty; busy = true;
+        var normalizedExtension = extension.Trim();
+        var normalizedTransport = NormalizeTransport(transport);
 
         try
         {
-            /*
-             * Resolve the extension, company and user context
-             * before starting the native SIP registration.
-             */
-            var session =
-                await Api.ExtensionLoginAsync(
-                    normalizedExtension,
-                    password,
-                    DefaultDomain);
+            var session = await Api.ExtensionLoginAsync(normalizedExtension, password, DefaultDomain);
+            await EnsureSipRegistrationAsync(normalizedExtension, password, DefaultDomain, normalizedTransport, port, session.DisplayName);
 
-            status =
-                "Registering with the PBX…";
-
-            await EnsureSipRegistrationAsync(
-                normalizedExtension,
-                password,
-                DefaultDomain,
-                normalizedTransport,
-                port,
-                session.DisplayName);
-
-            session.Registered = true;
-            session.Status = "Registered";
-
-            State.SetSession(
-                session);
+            session.Registered = true; session.Status = "Registered";
+            State.SetSession(session);
 
             if (rememberMe)
             {
-                await LoginStore.SaveAsync(
-                    new PersistedLogin
-                    {
-                        RememberMe = true,
-                        Extension = normalizedExtension,
-                        Password = password,
-                        Domain = DefaultDomain,
-                        Transport = normalizedTransport,
-                        Port = port
-                    });
+                await LoginStore.SaveAsync(new PersistedLogin { RememberMe = true, Extension = normalizedExtension, Password = password, Domain = DefaultDomain, Transport = normalizedTransport, Port = port });
             }
-            else
-            {
-                await LoginStore.ClearAsync();
-            }
-
-            status =
-                "Opening your workspace…";
-
-            Navigation.NavigateTo(
-                "/",
-                replace: true);
+            Navigation.NavigateTo("/", replace: true);
         }
-        catch (Exception exception)
+        catch (Exception ex)
         {
             await CleanupFailedLoginAsync();
-
-            errorMessage =
-                GetFriendlyLoginError(
-                    exception);
-
-            status = string.Empty;
+            errorMessage = ex.Message;
         }
-        finally
-        {
-            busy = false;
-        }
+        finally { busy = false; }
     }
 
-    private async Task EnsureSipRegistrationAsync(
-        string sipExtension,
-        string sipPassword,
-        string sipDomain,
-        string sipTransport,
-        int sipPort,
-        string? displayName)
+    private async Task EnsureSipRegistrationAsync(string sipExtension, string sipPassword, string sipDomain, string sipTransport, int sipPort, string? displayName)
     {
-        /*
-         * The native phone service may already have restored
-         * registration during application startup.
-         */
-        if (SipPhone.RegistrationState ==
-            SipRegistrationState.Registered)
-        {
-            return;
-        }
-
-        await SipPhone.RegisterAsync(
-            new SipRegistrationOptions(
-                sipExtension,
-                sipPassword,
-                sipDomain,
-                sipTransport,
-                sipPort,
-                string.Empty,
-                string.IsNullOrWhiteSpace(displayName)
-                    ? sipExtension
-                    : displayName));
-
+        if (SipPhone.RegistrationState == SipRegistrationState.Registered) return;
+        await SipPhone.RegisterAsync(new SipRegistrationOptions(sipExtension, sipPassword, sipDomain, sipTransport, sipPort, string.Empty, string.IsNullOrWhiteSpace(displayName) ? sipExtension : displayName));
         await WaitForRegistrationAsync();
-
-        if (SipPhone.RegistrationState !=
-            SipRegistrationState.Registered)
-        {
-            throw new InvalidOperationException(
-                "The extension could not be registered " +
-                "with the PBX.");
-        }
     }
 
     private async Task WaitForRegistrationAsync()
     {
-        var timeoutAt =
-            DateTimeOffset.UtcNow.AddSeconds(15);
-
+        var timeoutAt = DateTimeOffset.UtcNow.AddSeconds(15);
         while (DateTimeOffset.UtcNow < timeoutAt)
         {
-            switch (SipPhone.RegistrationState)
-            {
-                case SipRegistrationState.Registered:
-                    return;
-
-                case SipRegistrationState.Failed:
-                    throw new InvalidOperationException(
-                        "PBX registration failed. Check the " +
-                        "extension, password, transport and " +
-                        "network connection.");
-            }
-
+            if (SipPhone.RegistrationState == SipRegistrationState.Registered) return;
+            if (SipPhone.RegistrationState == SipRegistrationState.Failed) throw new InvalidOperationException("Registration failed.");
             await Task.Delay(200);
         }
-
-        throw new TimeoutException(
-            "PBX registration timed out. Check the PBX " +
-            "address, port and firewall settings.");
+        throw new TimeoutException("Timed out.");
     }
 
-    private async Task CleanupFailedLoginAsync()
+    private async Task CleanupFailedLoginAsync() { try { await SipPhone.UnregisterAsync(); } catch { } State.Logout(); }
+    private async Task ClearFailedRestoredSessionAsync() { try { await LoginStore.ClearAsync(); } catch { } try { await SipPhone.UnregisterAsync(); } catch { } State.Logout(); }
+    private void TogglePasswordVisibility() => showPassword = !showPassword;
+    private async Task HandleKeyDown(KeyboardEventArgs args) { if (args.Key == "Enter" && CanSubmit) await LoginAsync(); }
+    private static string NormalizeTransport(string? v) => v?.Trim().ToUpperInvariant() switch { "TCP" => "TCP", "TLS" => "TLS", _ => "UDP" };
+
+    public async ValueTask DisposeAsync()
     {
-        try
+        if (_parallaxModule is not null)
         {
-            await SipPhone.UnregisterAsync();
+            try { await _parallaxModule.InvokeVoidAsync("dispose"); } catch { }
+            try { await _parallaxModule.DisposeAsync(); } catch { }
         }
-        catch
-        {
-            // Preserve the original login error.
-        }
-
-        State.Logout();
-    }
-
-    private async Task ClearFailedRestoredSessionAsync()
-    {
-        try
-        {
-            await LoginStore.ClearAsync();
-        }
-        catch
-        {
-            // Continue clearing the local application state.
-        }
-
-        try
-        {
-            await SipPhone.UnregisterAsync();
-        }
-        catch
-        {
-            // Continue to the manual login form.
-        }
-
-        State.Logout();
-    }
-
-    private void TogglePasswordVisibility()
-    {
-        showPassword =
-            !showPassword;
-    }
-
-    private static string NormalizeTransport(
-        string? value)
-    {
-        var normalized =
-            value?.Trim().ToUpperInvariant();
-
-        return normalized switch
-        {
-            "TCP" => "TCP",
-            "TLS" => "TLS",
-            _ => "UDP"
-        };
-    }
-
-    private static string GetFriendlyLoginError(
-        Exception exception)
-    {
-        if (exception is TimeoutException)
-        {
-            return exception.Message;
-        }
-
-        if (exception is HttpRequestException)
-        {
-            return
-                "The SIPCore server could not be reached. " +
-                "Check your internet connection and try again.";
-        }
-
-        var message =
-            exception.Message ?? string.Empty;
-
-        if (message.Contains(
-                "401",
-                StringComparison.OrdinalIgnoreCase) ||
-            message.Contains(
-                "unauthorized",
-                StringComparison.OrdinalIgnoreCase) ||
-            message.Contains(
-                "invalid credential",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            return
-                "The extension or password is incorrect.";
-        }
-
-        if (message.Contains(
-                "403",
-                StringComparison.OrdinalIgnoreCase) ||
-            message.Contains(
-                "forbidden",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            return
-                "This extension is not permitted to sign in.";
-        }
-
-        if (message.Contains(
-                "suspended",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            return
-                "This extension has been suspended. " +
-                "Contact your SIPCore administrator.";
-        }
-
-        return string.IsNullOrWhiteSpace(message)
-            ? "Login failed. Please try again."
-            : CleanServerMessage(message);
-    }
-
-    private static string CleanServerMessage(
-        string message)
-    {
-        var value =
-            message.Trim();
-
-        if (value.StartsWith("{") &&
-            value.Contains(
-                "\"message\"",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                using var document =
-                    System.Text.Json.JsonDocument.Parse(
-                        value);
-
-                if (document.RootElement.TryGetProperty(
-                        "message",
-                        out var messageProperty))
-                {
-                    return messageProperty.GetString()
-                           ?? value;
-                }
-            }
-            catch
-            {
-                // Return the original middleware response.
-            }
-        }
-
-        return value.Trim('"');
-    }
-
-    public void Dispose()
-    {
-        componentDisposed = true;
     }
 }

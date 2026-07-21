@@ -1,0 +1,79 @@
+﻿@if (IsVisible)
+{
+    <div class="splash-fullscreen-container">
+        <div class="splash-content-layout">
+
+            <div class="splash-logo-border">
+                <img src="_content/SIPCore.App.Shared/images/sipcore-logo.jpg" alt="SIPCore" class="splash-logo" />
+            </div>
+
+            <div class="splash-titles">
+                <h3>SIPCORE</h3>
+                <p class="eyebrow">SECURE COMMUNICATIONS WORKSPACE</p>
+            </div>
+
+            <div class="progress-meter-stack">
+                <div class="progress-labels">
+                    <span class="status-msg">@currentMessage</span>
+                    <span class="percent-counter">@((int)(progressPercent * 100))%</span>
+                </div>
+                <div class="gauge-track">
+                    <div class="gauge-fill" style="width: @(progressPercent * 100)%;"></div>
+                </div>
+            </div>
+
+        </div>
+
+        <div class="splash-footer">
+            <span>🛡️ End-to-End Encrypted VoIP Session</span>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsVisible { get; set; }
+    [Parameter] public EventCallback OnCompleted { get; set; }
+
+    private double progressPercent = 0.0;
+    private string currentMessage = "Securing workspace connection...";
+    private bool isAnimating = false;
+
+    private readonly string[] statusMessages = {
+        "Securing workspace connection...",
+        "Decrypting session payload...",
+        "Establishing SIP registration...",
+        "Synching workspace directory...",
+        "Ready to resume safely."
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsVisible && !isAnimating)
+        {
+            await StartLoadingAnimationAsync();
+        }
+    }
+
+    private async Task StartLoadingAnimationAsync()
+    {
+        isAnimating = true;
+        progressPercent = 0.0;
+
+        const int durationMs = 5000; // Aligned cleanly to 5 seconds requirement
+        const int steps = 100;
+        int interval = durationMs / steps;
+
+        for (int i = 0; i <= steps; i++)
+        {
+            progressPercent = (double)i / steps;
+            int messageIndex = Math.Min(i / 20, statusMessages.Length - 1);
+            currentMessage = statusMessages[messageIndex];
+
+            StateHasChanged();
+            await Task.Delay(interval);
+        }
+
+        isAnimating = false;
+        await OnCompleted.InvokeAsync();
+    }
+}
